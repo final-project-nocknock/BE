@@ -74,8 +74,9 @@ public class ProductReviewService {
                 throw new InvalidReviewResponseException("상품 판정이 누락되었습니다.");
             }
             try {
+                String reason = criteria.isEmpty() ? "상품 가격이 설정한 예산 이내입니다." : assessment.reason();
                 results.add(decisionService.decide(product.productId(), product.features(), product.description(),
-                        criteria, assessment.checks(), assessment.fitScore(), assessment.reason()));
+                        criteria, assessment.checks(), assessment.fitScore(), reason));
             } catch (IllegalArgumentException e) {
                 throw new InvalidReviewResponseException(e.getMessage());
             }

@@ -69,6 +69,17 @@ class ProductReviewServiceTest {
         verifyNoInteractions(client);
     }
 
+    @Test
+    void usesTheVerifiedBudgetForTheReasonWhenNoCriteriaAreSet() {
+        var products = List.of(new ReviewCandidate(1L, 1L, 198_000));
+        var assessment = new GeminiReviewClient.Assessment(1L, List.of(), 86, "물세탁이 가능합니다.");
+        when(client.assess(eq(NEED), eq(CRITERIA), eq(products), any())).thenReturn(List.of(assessment));
+
+        var result = service.review(NEED, 1L, 210_000, CRITERIA, products, Set.of());
+
+        assertEquals("상품 가격이 설정한 예산 이내입니다.", result.products().getFirst().reason());
+    }
+
     private List<GeminiReviewClient.Assessment> assessments(List<ReviewCandidate> products) {
         return products.stream()
                 .map(product -> new GeminiReviewClient.Assessment(
