@@ -26,6 +26,8 @@ import java.util.concurrent.TimeoutException;
 @Component
 public class GeminiReviewClient {
 
+    public static final String DEFAULT_MODEL = "gemini-3.1-flash-lite";
+
     private static final String INSTRUCTIONS = """
             상품 특징과 상세 설명을 근거로 각 상품의 모든 조건을 판정한다.
             MUST_HAVE는 조건에 맞으면 PASS, 맞지 않으면 FAIL이다.
@@ -65,7 +67,7 @@ public class GeminiReviewClient {
     public GeminiReviewClient(
             ObjectMapper mapper,
             @Value("${GEMINI_API_KEY:}") String apiKey,
-            @Value("${GEMINI_REVIEW_MODEL:gemini-3.8-flash}") String model
+            @Value("${GEMINI_REVIEW_MODEL:" + DEFAULT_MODEL + "}") String model
     ) {
         this.mapper = mapper;
         this.apiKey = apiKey;

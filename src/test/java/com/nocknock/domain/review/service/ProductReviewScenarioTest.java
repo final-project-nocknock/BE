@@ -56,7 +56,7 @@ class ProductReviewScenarioTest {
     void matchesScenarioAWithLiveGemini() throws IOException {
         String key = System.getenv("GEMINI_API_KEY");
         assertTrue(key != null && !key.isBlank(), "GEMINI_API_KEY를 테스트 실행 설정에 입력하세요.");
-        String model = System.getenv().getOrDefault("GEMINI_REVIEW_MODEL", "gemini-3.8-flash");
+        String model = System.getenv().getOrDefault("GEMINI_REVIEW_MODEL", GeminiReviewClient.DEFAULT_MODEL);
         GeminiReviewClient client = new GeminiReviewClient(mapper, key, model);
         List<ReviewCandidate> products = loadProducts();
 

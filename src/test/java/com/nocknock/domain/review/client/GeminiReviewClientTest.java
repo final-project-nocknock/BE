@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class GeminiReviewClientTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
-    private final GeminiReviewClient client = new GeminiReviewClient(mapper, "", "gemini-3.8-flash");
+    private final GeminiReviewClient client = new GeminiReviewClient(mapper, "", GeminiReviewClient.DEFAULT_MODEL);
 
     @Test
     void parsesStructuredReviewResults() {
