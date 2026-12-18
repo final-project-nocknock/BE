@@ -21,7 +21,7 @@ class ReviewDecisionServiceTest {
     private final ReviewDecisionService service = new ReviewDecisionService();
 
     @Test
-    void passesWithGroundedEvidenceAndUnknownChecksInCriteriaOrder() {
+    void rebuildsReasonWhenGeminiAlreadyMarkedOneCriterionUnknown() {
         var filling = new ReviewCriterion(31L, MUST_HAVE, "거위털 충전재");
         var logo = new ReviewCriterion(32L, AVOID, "큰 로고");
         var waterResistance = new ReviewCriterion(33L, MUST_HAVE, "발수");
@@ -32,13 +32,27 @@ class ReviewDecisionServiceTest {
                 1L, List.of(fillingCheck.evidence()), "겉면에 로고가 없어 무난하게 어울립니다.",
                 List.of(filling, logo, waterResistance),
                 List.of(new CriterionCheck(33L, UNKNOWN, "발수"), logoCheck, fillingCheck),
-                86, "거위 솜털 충전재를 사용했어요."
+                86, "거위 솜털 충전재를 사용했고 발수 기능이 있습니다."
         );
 
         assertTrue(result.passed());
         assertEquals(List.of(fillingCheck, logoCheck, new CriterionCheck(33L, UNKNOWN, null)), result.checks());
         assertEquals(86, result.fitScore());
-        assertEquals("거위 솜털 충전재를 사용했어요.", result.reason());
+        assertEquals("조건에 맞는 상품 정보는 다음과 같습니다. "
+                + fillingCheck.evidence() + " / " + logoCheck.evidence(), result.reason());
+    }
+
+    @Test
+    void keepsGeminiReasonWhenAllCriteriaPassWithEvidence() {
+        var filling = new ReviewCriterion(31L, MUST_HAVE, "거위털 충전재");
+        String evidence = "충전재: 거위 솜털 80%";
+        var check = new CriterionCheck(31L, PASS, evidence);
+        String reason = "거위 솜털이 들어 있어 충전재 조건에 맞습니다.";
+
+        var result = service.decide(1L, List.of(evidence), "", List.of(filling), List.of(check), 86, reason);
+
+        assertTrue(result.passed());
+        assertEquals(reason, result.reason());
     }
 
     @Test

@@ -5,7 +5,6 @@ import com.nocknock.domain.review.dto.ProductReviewResult;
 import com.nocknock.domain.review.dto.ReviewCriterion;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,22 +32,17 @@ public class ReviewDecisionService {
             }
         }
 
-        List<CriterionCheck> checks = new ArrayList<>();
-        boolean verdictChanged = false;
-        for (ReviewCriterion criterion : criteria) {
-            CriterionCheck reported = checksById.remove(criterion.id());
-            CriterionCheck verified = verifyEvidence(reported, features, description);
-            verdictChanged |= reported.result() != verified.result();
-            checks.add(verified);
-        }
+        List<CriterionCheck> checks = criteria.stream()
+                .map(criterion -> verifyEvidence(checksById.remove(criterion.id()), features, description))
+                .toList();
         if (!checksById.isEmpty()) {
             throw new IllegalArgumentException("심사 기준에 없는 조건 판정이 있습니다.");
         }
 
         boolean passed = checks.stream().noneMatch(check -> check.result() == FAIL);
-        boolean allUnknown = !checks.isEmpty() && checks.stream().allMatch(check -> check.result() == UNKNOWN);
-        String verifiedReason = verdictChanged || allUnknown ? reasonFromVerifiedChecks(checks) : reason;
-        return new ProductReviewResult(productId, List.copyOf(checks), fitScore, verifiedReason, passed);
+        boolean hasUnknown = checks.stream().anyMatch(check -> check.result() == UNKNOWN);
+        String verifiedReason = hasUnknown ? reasonFromVerifiedChecks(checks) : reason;
+        return new ProductReviewResult(productId, checks, fitScore, verifiedReason, passed);
     }
 
     private String reasonFromVerifiedChecks(List<CriterionCheck> checks) {
