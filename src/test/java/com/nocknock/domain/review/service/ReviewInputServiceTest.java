@@ -7,8 +7,10 @@ import com.nocknock.domain.review.dto.ReviewCandidate;
 import com.nocknock.domain.review.dto.ReviewCriteriaSnapshot;
 import com.nocknock.domain.review.dto.ReviewCriterion;
 import com.nocknock.domain.review.entity.Review;
+import com.nocknock.domain.review.exception.ReviewErrorCode;
 import com.nocknock.domain.review.repository.ReviewInputRepository;
 import com.nocknock.domain.review.repository.ReviewRepository;
+import com.nocknock.global.exception.CustomException;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
@@ -18,9 +20,11 @@ import java.util.Set;
 
 import static com.nocknock.domain.review.dto.CriterionCheck.Result.PASS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -51,7 +55,7 @@ class ReviewInputServiceTest {
                 new Review(20L, snapshot, LocalDateTime.of(2026, 12, 19, 12, 0))
         ));
         when(inputRepository.findNeed(20L)).thenReturn(Optional.of(
-                new ReviewInputRepository.NeedInput(5L, 7L, content)
+                new ReviewInputRepository.NeedInput(5L, 7L, content, "OPEN")
         ));
         when(inputRepository.findProducts(7L)).thenReturn(List.of(delivered, overBudget, eligible));
         when(knockRepository.findDeliveredProductIds(5L)).thenReturn(Set.of(1L));
@@ -78,7 +82,7 @@ class ReviewInputServiceTest {
                 new Review(20L, new ReviewCriteriaSnapshot(210_000, List.of()), LocalDateTime.of(2026, 12, 19, 12, 0))
         ));
         when(inputRepository.findNeed(20L)).thenReturn(Optional.of(
-                new ReviewInputRepository.NeedInput(5L, 8L, "독서등을 찾아요.")
+                new ReviewInputRepository.NeedInput(5L, 8L, "독서등을 찾아요.", "OPEN")
         ));
         when(inputRepository.findProducts(8L)).thenReturn(List.of());
         when(knockRepository.findDeliveredProductIds(5L)).thenReturn(Set.of());
@@ -88,6 +92,22 @@ class ReviewInputServiceTest {
         assertEquals(0, result.applicantCount());
         assertEquals(List.of(), result.products());
         verifyNoInteractions(geminiClient);
+    }
+
+    @Test
+    void doesNotLoadProductsWhenNeedHasAlreadyClosed() {
+        when(reviewRepository.findById(10L)).thenReturn(Optional.of(
+                new Review(20L, new ReviewCriteriaSnapshot(210_000, List.of()), LocalDateTime.of(2026, 12, 19, 12, 0))
+        ));
+        when(inputRepository.findNeed(20L)).thenReturn(Optional.of(
+                new ReviewInputRepository.NeedInput(5L, 8L, "독서등을 찾아요.", "CLOSED")
+        ));
+
+        var exception = assertThrows(CustomException.class, () -> inputService.load(10L));
+
+        assertEquals(ReviewErrorCode.NEED_CLOSED, exception.getErrorCode());
+        verify(inputRepository, never()).findProducts(8L);
+        verifyNoInteractions(knockRepository);
     }
 
     private ProductReviewService.Result review(ReviewInputService.ReviewInput input) {

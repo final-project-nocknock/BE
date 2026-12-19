@@ -9,13 +9,17 @@ import com.nocknock.domain.review.repository.ReviewRequestRepository;
 import com.nocknock.global.exception.CustomException;
 import com.nocknock.global.exception.GlobalErrorCode;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
@@ -34,7 +38,9 @@ class ReviewRequestServiceTest {
 
     private final ReviewRequestRepository requestRepository = mock(ReviewRequestRepository.class);
     private final ReviewRepository reviewRepository = mock(ReviewRepository.class);
-    private final ReviewRequestService service = new ReviewRequestService(requestRepository, reviewRepository);
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    private final Clock clock = Clock.fixed(Instant.parse("2026-12-19T12:00:00Z"), ZoneOffset.UTC);
+    private final ReviewRequestService service = new ReviewRequestService(requestRepository, reviewRepository, events, clock);
 
     @Test
     void locksTheNeedBeforeCheckingForDuplicatesAndSavesTheCriteriaSnapshot() {
@@ -45,11 +51,12 @@ class ReviewRequestServiceTest {
         var response = service.requestReview(NEED_ID, USER_ID);
 
         assertEquals(new ReviewRequestService.AcceptedReview(NEED_ID, REVIEW_ID, Review.Status.PROCESSING), response);
-        var order = inOrder(requestRepository, reviewRepository);
+        var order = inOrder(requestRepository, reviewRepository, events);
         order.verify(requestRepository).findOwnedNeedForUpdate(NEED_ID, USER_ID);
         order.verify(reviewRepository).existsByNeedIdAndStatus(NEED_ID, Review.Status.PROCESSING);
         order.verify(requestRepository).findCriteriaSnapshot(USER_ID, CATEGORY_ID);
         order.verify(reviewRepository).save(any(Review.class));
+        order.verify(events).publishEvent(new ReviewRequestService.ReviewRequested(REVIEW_ID));
     }
 
     @Test
@@ -124,7 +131,7 @@ class ReviewRequestServiceTest {
             assertEquals(NEED_ID, review.getNeedId());
             assertEquals(snapshot, review.getCriteriaSnapshot());
             assertEquals(Review.Status.PROCESSING, review.getStatus());
-            assertNotNull(review.getStartedAt());
+            assertEquals(LocalDateTime.now(clock), review.getStartedAt());
             ReflectionTestUtils.setField(review, "id", REVIEW_ID);
             return review;
         });

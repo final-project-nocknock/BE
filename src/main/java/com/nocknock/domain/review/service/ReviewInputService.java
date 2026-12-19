@@ -4,8 +4,10 @@ import com.nocknock.domain.knock.repository.KnockRepository;
 import com.nocknock.domain.review.dto.ReviewCandidate;
 import com.nocknock.domain.review.dto.ReviewCriteriaSnapshot;
 import com.nocknock.domain.review.entity.Review;
+import com.nocknock.domain.review.exception.ReviewErrorCode;
 import com.nocknock.domain.review.repository.ReviewInputRepository;
 import com.nocknock.domain.review.repository.ReviewRepository;
+import com.nocknock.global.exception.CustomException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +33,9 @@ public class ReviewInputService {
 
         var need = inputRepository.findNeed(review.getNeedId())
                 .orElseThrow(() -> new IllegalStateException("심사의 의뢰를 찾을 수 없습니다."));
+        if (!"OPEN".equals(need.status())) {
+            throw new CustomException(ReviewErrorCode.NEED_CLOSED);
+        }
         return new ReviewInput(
                 reviewId,
                 review.getNeedId(),

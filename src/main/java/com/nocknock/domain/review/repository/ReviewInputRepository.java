@@ -19,11 +19,11 @@ public class ReviewInputRepository {
 
     public Optional<NeedInput> findNeed(long needId) {
         return jdbcTemplate.query("""
-                SELECT user_id, category_id, content
+                SELECT user_id, category_id, content, status
                 FROM needs
                 WHERE id = ?
                 """, (row, rowNumber) -> new NeedInput(
-                row.getLong("user_id"), row.getLong("category_id"), row.getString("content")
+                row.getLong("user_id"), row.getLong("category_id"), row.getString("content"), row.getString("status")
         ), needId).stream().findFirst();
     }
 
@@ -65,6 +65,6 @@ public class ReviewInputRepository {
         return List.copyOf(features);
     }
 
-    public record NeedInput(long userId, long categoryId, String content) {
+    public record NeedInput(long userId, long categoryId, String content, String status) {
     }
 }
