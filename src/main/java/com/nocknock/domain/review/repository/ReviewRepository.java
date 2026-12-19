@@ -11,6 +11,8 @@ import java.util.Optional;
 
 public interface ReviewRepository extends JpaRepository<Review, Long> {
 
+    boolean existsByNeedIdAndStatus(long needId, Review.Status status);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select review from Review review where review.id = :id")
     Optional<Review> findByIdForUpdate(@Param("id") long id);
