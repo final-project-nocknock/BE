@@ -1,24 +1,22 @@
 package com.nocknock.global.config;
 
-import com.nocknock.global.common.BaseResponse;
+import com.nocknock.domain.auth.service.AuthTokenService;
 import com.nocknock.global.exception.GlobalErrorCode;
-import jakarta.servlet.http.HttpServletResponse;
+import com.nocknock.security.filter.BearerAuthenticationFilter;
+import com.nocknock.security.handler.SecurityResponseWriter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import tools.jackson.databind.ObjectMapper;
-
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
 @Configuration
 public class SecurityConfig {
@@ -29,10 +27,16 @@ public class SecurityConfig {
     }
 
     @Bean
+    public SecurityResponseWriter securityResponseWriter(ObjectMapper objectMapper) {
+        return new SecurityResponseWriter(objectMapper);
+    }
+
+    @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
-            ObjectMapper objectMapper,
-            Environment environment
+            Environment environment,
+            AuthTokenService authTokenService,
+            SecurityResponseWriter responseWriter
     ) throws Exception {
         http
                 .cors(Customizer.withDefaults())
@@ -59,37 +63,21 @@ public class SecurityConfig {
                 })
                 .exceptionHandling(exception -> exception
                         .authenticationEntryPoint((request, response, error) ->
-                                writeErrorResponse(
+                                responseWriter.writeErrorResponse(
                                         response,
-                                        GlobalErrorCode.UNAUTHORIZED,
-                                        objectMapper
+                                        GlobalErrorCode.UNAUTHORIZED
                                 ))
                         .accessDeniedHandler((request, response, error) ->
-                                writeErrorResponse(
+                                responseWriter.writeErrorResponse(
                                         response,
-                                        GlobalErrorCode.FORBIDDEN,
-                                        objectMapper
-                                )));
+                                        GlobalErrorCode.FORBIDDEN
+                                )))
+                .addFilterBefore(
+                        new BearerAuthenticationFilter(authTokenService, responseWriter),
+                        UsernamePasswordAuthenticationFilter.class
+                );
 
         return http.build();
     }
 
-    private void writeErrorResponse(
-            HttpServletResponse response,
-            GlobalErrorCode errorCode,
-            ObjectMapper objectMapper
-    ) throws IOException {
-        response.setStatus(errorCode.getHttpStatus().value());
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-
-        response.getWriter().write(
-                objectMapper.writeValueAsString(
-                        BaseResponse.error(
-                                errorCode.getCode(),
-                                errorCode.getMessage()
-                        )
-                )
-        );
-    }
 }
