@@ -6,6 +6,8 @@ import com.nocknock.global.common.BaseResponse;
 import com.nocknock.global.exception.CustomException;
 import com.nocknock.global.exception.GlobalErrorCode;
 import com.nocknock.security.principal.AuthenticatedUser;
+import com.nocknock.global.config.SwaggerConfig;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -27,6 +29,7 @@ public class UserController {
             summary = "내 정보 조회",
             description = "인증된 사용자의 정보와 온보딩 완료 여부를 조회합니다."
     )
+    @SecurityRequirement(name = SwaggerConfig.BEARER_AUTH)
     @GetMapping("/me")
     public BaseResponse<UserResponse> getMe(
             @Parameter(hidden = true)
