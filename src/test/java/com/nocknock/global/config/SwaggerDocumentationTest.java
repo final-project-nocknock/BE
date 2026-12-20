@@ -1,0 +1,91 @@
+package com.nocknock.global.config;
+
+import com.nocknock.domain.auth.controller.AuthController;
+import com.nocknock.domain.auth.service.AuthService;
+import com.nocknock.domain.auth.service.AuthTokenService;
+import com.nocknock.domain.user.controller.UserController;
+import com.nocknock.domain.user.service.UserService;
+import com.nocknock.global.exception.GlobalExceptionHandler;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration;
+import org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@ActiveProfiles("dev")
+@SpringBootTest(classes = SwaggerDocumentationTest.TestApplication.class)
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
+class SwaggerDocumentationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @MockitoBean
+    private AuthService authService;
+
+    @MockitoBean
+    private AuthTokenService authTokenService;
+
+    @MockitoBean
+    private UserService userService;
+
+    @Test
+    void documentsBearerAuthenticationOnlyForProtectedOperation() throws Exception {
+        var result = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode document = objectMapper.readTree(result.getResponse().getContentAsString());
+
+        JsonNode scheme = document.path("components").path("securitySchemes").path("bearerAuth");
+        assertEquals("http", scheme.path("type").asString());
+        assertEquals("bearer", scheme.path("scheme").asString());
+        assertTrue(scheme.path("bearerFormat").isMissingNode());
+
+        JsonNode me = document.path("paths").path("/api/v1/users/me").path("get");
+        assertTrue(me.path("security").path(0).path("bearerAuth").isArray());
+        JsonNode parameters = me.path("parameters");
+        assertTrue(parameters.isMissingNode() || parameters.isEmpty());
+
+        JsonNode signupSecurity = document.path("paths").path("/api/v1/auth/signup")
+                .path("post").path("security");
+        assertTrue(signupSecurity.isMissingNode() || signupSecurity.isEmpty());
+        assertTrue(document.path("security").isMissingNode() || document.path("security").isEmpty());
+    }
+
+    @Test
+    void allowsSwaggerUiAndConfigurationWithoutAuthenticationInDev() throws Exception {
+        mockMvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
+        mockMvc.perform(get("/v3/api-docs/swagger-config")).andExpect(status().isOk());
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration(exclude = {
+            DataSourceAutoConfiguration.class,
+            HibernateJpaAutoConfiguration.class,
+            DataJpaRepositoriesAutoConfiguration.class
+    })
+    @Import({
+            SwaggerConfig.class, SecurityConfig.class, CorsConfig.class,
+            AuthController.class, UserController.class, GlobalExceptionHandler.class
+    })
+    static class TestApplication {
+    }
+}

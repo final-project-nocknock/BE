@@ -4,6 +4,7 @@ import com.nocknock.domain.auth.dto.request.CreateUserRequest;
 import com.nocknock.domain.auth.dto.response.AuthResponse;
 import com.nocknock.domain.auth.exception.AuthErrorCode;
 import com.nocknock.domain.auth.service.AuthService;
+import com.nocknock.domain.auth.service.AuthTokenService;
 import com.nocknock.domain.user.dto.response.UserResponse;
 import com.nocknock.global.config.CorsConfig;
 import com.nocknock.global.config.SecurityConfig;
@@ -40,6 +41,9 @@ class AuthControllerTest {
 
     @MockitoBean
     private AuthService authService;
+
+    @MockitoBean
+    private AuthTokenService authTokenService;
 
     @Test
     void allowsSignupWithoutAuthentication() throws Exception {

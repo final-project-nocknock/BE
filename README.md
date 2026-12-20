@@ -3,7 +3,7 @@
 로컬 개발용 DB를 구성할 때 사용하는 SQL이다. 각자 빈 MySQL DB에 아래 순서대로 한 번 적용한다.
 
 - DB: MySQL 8.0.16 이상
-- ERD: https://www.erdcloud.com/d/YFPFj4pSgb52EnqyM
+- ERD: [NOCK NOCK ERD](https://www.erdcloud.com/d/YFPFj4pSgb52EnqyM)
 - 테이블 12개, FK 17개
 - 초기 데이터는 포함하지 않음
 
@@ -73,7 +73,7 @@ SHOW CREATE TABLE auth_tokens;
 
 ## 애플리케이션 설정
 
-dev 환경의 기존 JPA 설정에서 `ddl-auto`를 `validate`로 변경한다.
+dev 환경의 JPA 설정은 다음과 같이 유지한다.
 
 ```yaml
 spring:
@@ -113,18 +113,25 @@ DB 제약과 별개로 다음 항목을 구현한다.
 
 기존 SQL 실행 검증 25개 항목을 통과했다. 실행 서버 버전은 `26.10.0`이며, MySQL 8.0.16 이상을 대상으로 작성했다. 팀에서 사용하는 MySQL 버전과 실제 엔티티 매핑에 대해서는 추가 확인이 필요하다.
 
-
 ## 회원가입 구현 및 테스트
 
 - API: `POST /api/v1/auth/signup`
 - 가입 시 MEMBER 사용자와 30일 유효 Bearer 토큰을 생성한다.
 - 비밀번호는 PBKDF2 해시로, 인증 토큰은 SHA-256 해시로 저장한다. 원문 비밀번호와 토큰은 로그에 남기지 않는다.
 - 회원과 토큰 저장은 하나의 트랜잭션으로 처리한다.
-- 토큰 발급과 저장은 구현했으며, Bearer 토큰 인증 필터·로그인·로그아웃·내 정보 조회는 후속 인증·사용자 작업에서 연결한다.
+- 회원가입, 토큰 발급·저장, Bearer 토큰 인증 및 내 정보 조회를 구현했다.
+- 로그인·로그아웃 및 온보딩 완료 API는 후속 작업이다.
 
 ### 테스트 실행
 
-통합 테스트에는 실행 중인 Docker 호환 엔진이 필요하다. Testcontainers가 별도 MySQL 8.4 컨테이너와 `nocknock_test` DB를 생성하므로 로컬 개발 DB의 데이터를 사용하지 않는다. 최초 실행 시 컨테이너 이미지를 다운로드한다.
+통합 테스트에는 실행 중인 Docker 호환 엔진이 필요하다. Testcontainers가 별도 MySQL 8.4 컨테이너를 생성하므로 로컬 개발 DB의 데이터를 사용하지 않는다. 최초 실행 시 컨테이너 이미지를 다운로드한다.
+
+테스트별 DB는 다음과 같이 분리한다.
+
+| 테스트 클래스 | 테스트 DB |
+| --- | --- |
+| `AuthSignupIntegrationTest` | `nocknock_test` |
+| `AuthTokenAuthenticationIntegrationTest` | `nocknock_token_test` |
 
 회원가입 통합 테스트만 실행:
 
@@ -140,5 +147,96 @@ bash gradlew build
 
 - Docker가 없는 경우 통합 테스트를 건너뛰지 않고 실패로 처리한다.
 - 테스트 결과는 `build/reports/tests/test/index.html`에서 확인한다.
-- 정상 저장, 일반 중복 가입, 실제 DB UNIQUE 위반 처리, 토큰 저장 실패 시 사용자 롤백을 검증한다.
+- 회원가입 통합 테스트는 정상 저장, 일반 중복 가입, 실제 DB UNIQUE 위반 처리, 토큰 저장 실패 시 사용자 롤백을 검증한다.
 - 일반 앱 실행은 기존 DB 환경 변수 설정을 사용한다. 통합 테스트용 DB 접속 정보는 Testcontainers가 제공한다.
+
+## Bearer 인증 및 내 정보 조회
+
+### 인증 방법
+
+회원가입 응답의 `data.accessToken`을 사용한다. 인증이 필요한 API를 호출할 때 다음 HTTP 요청 헤더를 전달한다.
+
+```http
+Authorization: Bearer {accessToken}
+```
+
+`{accessToken}`은 회원가입 응답에서 받은 실제 토큰으로 바꾼다. 중괄호는 포함하지 않는다.
+
+- 토큰 유효기간은 발급 시점부터 30일이다.
+- 만료 시각에 도달한 토큰과 폐기된 토큰은 인증에 사용할 수 없다.
+- 서버는 전달받은 토큰을 해시로 변환한 뒤 DB에서 조회하고 만료·폐기 여부를 확인한다.
+- 인증에는 `Authorization` 헤더를 사용한다. 쿼리 파라미터로 전달한 토큰은 인증에 사용하지 않는다.
+- HTTP 세션에 인증 정보를 유지하지 않으며, 요청마다 토큰을 검증한다.
+- 원문 토큰과 비밀번호를 로그, Git 저장소, 이슈 및 PR 본문에 남기지 않는다.
+
+### 내 정보 조회
+
+```http
+GET /api/v1/users/me
+Authorization: Bearer {accessToken}
+```
+
+인증된 사용자 본인의 정보를 반환한다. 사용자 ID는 인증 정보에서 가져오며, 요청에 다른 사용자 ID를 전달해도 조회 대상을 변경할 수 없다.
+
+응답 데이터에는 다음 필드를 포함한다.
+
+| 필드 | 설명 |
+| --- | --- |
+| `userId` | 사용자 ID |
+| `email` | 이메일 |
+| `onboardingCompleted` | 온보딩 완료 여부 |
+| `onboardingCompletedAt` | 온보딩 완료 시각. 미완료 시 `null` |
+| `createdAt` | 가입 시각 |
+
+내 정보 응답에는 비밀번호 해시, 토큰 원문 및 토큰 해시를 포함하지 않는다.
+
+| 상황 | HTTP 상태 | 응답 코드 |
+| --- | --- | --- |
+| 정상 조회 | `200` | `COMMON200` |
+| 토큰 누락·형식 오류·미등록·만료·폐기 등 인증 실패 | `401` | `COMMON401` |
+| 인증 처리 중 예상하지 못한 서버 오류 | `500` | `COMMON500` |
+
+일반 JSON 응답은 `success`, `code`, `message`, `data` 형식의 `BaseResponse`를 사용한다. 오류 응답의 `data`는 `null`이며 서버 내부 오류와 Stack Trace를 노출하지 않는다.
+
+### Swagger에서 인증하기
+
+1. 기존 DB 환경 변수를 설정하고 `dev` 프로필로 애플리케이션을 실행한다.
+2. `http://localhost:8080/swagger-ui/index.html`에 접속한다.
+3. `POST /api/v1/auth/signup`에서 사용하지 않은 이메일로 회원가입한다.
+4. 응답의 `data.accessToken` 값을 복사한다.
+5. Swagger의 `Authorize` 버튼을 누른다.
+6. 토큰 값만 입력하고 인증한다. `Bearer ` 접두사는 Swagger가 자동으로 붙인다.
+7. `GET /api/v1/users/me`를 실행해 가입한 사용자 정보가 반환되는지 확인한다.
+8. Swagger의 `Logout`으로 인증 값을 지운 뒤 다시 호출하면 `401 / COMMON401`이 반환되는지 확인한다.
+
+Swagger의 `Logout`은 Swagger에 저장한 인증 값을 제거하는 기능이다. 서버의 토큰을 폐기하는 로그아웃 API는 후속 작업이다.
+
+운영 환경인 `prod` 프로필에서는 Swagger UI와 API 문서를 비활성화한다.
+
+### 인증 통합 테스트
+
+Docker 호환 엔진을 실행한 뒤 백엔드 프로젝트 최상위에서 실행한다.
+
+```bash
+bash gradlew test --tests '*AuthTokenAuthenticationIntegrationTest'
+```
+
+다음 항목을 검증한다.
+
+- 회원가입 → 토큰 발급 → 내 정보 조회가 정상 동작한다.
+- 인증된 사용자 본인의 정보만 반환하며, 다른 사용자 ID를 요청해도 조회 대상이 바뀌지 않는다.
+- 만료 직전에는 인증에 성공하고, 만료 시각에 도달하거나 지난 토큰은 차단한다.
+- DB에 폐기 상태를 저장한 토큰은 차단하고, 다른 유효 토큰은 정상 인증한다.
+- 변조한 토큰은 차단하고, 원래의 유효 토큰은 정상 인증한다.
+- `Authorization` 헤더가 없거나 쿼리 파라미터로만 토큰을 전달하면 인증에 실패한다.
+- 내 정보 응답에 비밀번호 해시나 토큰 관련 값이 포함되지 않는다.
+
+통합 테스트는 시간 경계를 검증하기 위해 `Clock`만 제어하며, 실제 인증 필터·서비스·Repository와 MySQL을 사용한다. 테스트 요청·응답의 자동 출력은 비활성화해 원문 토큰이 출력되지 않도록 한다.
+
+인증 필터의 잘못된 헤더·중복 헤더 처리, 서비스의 토큰 검증, Swagger 인증 문서 및 운영 환경 문서 비활성화는 별도 테스트로 검증한다.
+
+전체 검증은 다음 명령으로 실행한다.
+
+```bash
+bash gradlew build
+```
