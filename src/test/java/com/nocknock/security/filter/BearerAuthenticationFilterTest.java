@@ -31,9 +31,12 @@ class BearerAuthenticationFilterTest {
     private static final String TOKEN = "A".repeat(43);
     private final AuthTokenService service = mock(AuthTokenService.class);
     private final JsonMapper mapper = JsonMapper.builder().build();
-    private final BearerAuthenticationFilter filter = new BearerAuthenticationFilter(
-            service, new SecurityResponseWriter(mapper)
-    );
+    private final BearerAuthenticationFilter filter =
+            new BearerAuthenticationFilter(
+                    service,
+                    new SecurityResponseWriter(mapper),
+                    request -> false
+            );
 
     @AfterEach
     void clearContext() {

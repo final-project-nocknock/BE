@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
@@ -29,6 +30,12 @@ public class BearerAuthenticationFilter extends OncePerRequestFilter {
 
     private final AuthTokenService authTokenService;
     private final SecurityResponseWriter responseWriter;
+    private final RequestMatcher publicEndpoints;
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return publicEndpoints.matches(request);
+    }
 
     @Override
     protected void doFilterInternal(
@@ -47,29 +54,41 @@ public class BearerAuthenticationFilter extends OncePerRequestFilter {
 
         if (headers.size() != 1) {
             SecurityContextHolder.clearContext();
-            responseWriter.writeErrorResponse(response, GlobalErrorCode.UNAUTHORIZED);
+            responseWriter.writeErrorResponse(
+                    response,
+                    GlobalErrorCode.UNAUTHORIZED
+            );
             return;
         }
 
         Matcher matcher = BEARER_PATTERN.matcher(headers.getFirst());
+
         if (!matcher.matches()) {
             SecurityContextHolder.clearContext();
-            responseWriter.writeErrorResponse(response, GlobalErrorCode.UNAUTHORIZED);
+            responseWriter.writeErrorResponse(
+                    response,
+                    GlobalErrorCode.UNAUTHORIZED
+            );
             return;
         }
 
         try {
             Long userId = authTokenService.getUserIdByToken(matcher.group(1));
             var principal = new AuthenticatedUser(userId);
-            var authentication = UsernamePasswordAuthenticationToken.authenticated(
-                    principal, null, List.of()
-            );
+
+            var authentication =
+                    UsernamePasswordAuthenticationToken.authenticated(
+                            principal,
+                            null,
+                            List.of()
+                    );
 
             var context = SecurityContextHolder.createEmptyContext();
             context.setAuthentication(authentication);
             SecurityContextHolder.setContext(context);
         } catch (CustomException e) {
             SecurityContextHolder.clearContext();
+
             responseWriter.writeErrorResponse(
                     response,
                     e.getErrorCode() == GlobalErrorCode.UNAUTHORIZED
@@ -79,7 +98,11 @@ public class BearerAuthenticationFilter extends OncePerRequestFilter {
             return;
         } catch (RuntimeException e) {
             SecurityContextHolder.clearContext();
-            responseWriter.writeErrorResponse(response, GlobalErrorCode.INTERNAL_SERVER_ERROR);
+
+            responseWriter.writeErrorResponse(
+                    response,
+                    GlobalErrorCode.INTERNAL_SERVER_ERROR
+            );
             return;
         }
 

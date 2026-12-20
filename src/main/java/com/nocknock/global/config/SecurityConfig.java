@@ -16,7 +16,13 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import tools.jackson.databind.ObjectMapper;
+
+import java.util.ArrayList;
+import java.util.List;
 
 @Configuration
 public class SecurityConfig {
@@ -27,8 +33,31 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityResponseWriter securityResponseWriter(ObjectMapper objectMapper) {
+    public SecurityResponseWriter securityResponseWriter(
+            ObjectMapper objectMapper
+    ) {
         return new SecurityResponseWriter(objectMapper);
+    }
+
+    private RequestMatcher createPublicEndpoints(Environment environment) {
+        var paths = PathPatternRequestMatcher.withDefaults();
+
+        List<RequestMatcher> matchers = new ArrayList<>();
+
+        matchers.add(paths.matcher(
+                HttpMethod.POST,
+                "/api/v1/auth/signup"
+        ));
+
+        if (environment.acceptsProfiles(Profiles.of("dev"))) {
+            matchers.add(paths.matcher("/swagger-ui.html"));
+            matchers.add(paths.matcher("/swagger-ui/**"));
+            matchers.add(paths.matcher("/v3/api-docs"));
+            matchers.add(paths.matcher("/v3/api-docs/**"));
+            matchers.add(paths.matcher("/v3/api-docs.yaml"));
+        }
+
+        return new OrRequestMatcher(matchers);
     }
 
     @Bean
@@ -38,29 +67,18 @@ public class SecurityConfig {
             AuthTokenService authTokenService,
             SecurityResponseWriter responseWriter
     ) throws Exception {
+        RequestMatcher publicEndpoints = createPublicEndpoints(environment);
+
         http
                 .cors(Customizer.withDefaults())
                 .csrf(csrf -> csrf
                         .ignoringRequestMatchers("/api/v1/auth/signup"))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(authorize -> {
-                    authorize.requestMatchers(
-                            HttpMethod.POST,
-                            "/api/v1/auth/signup"
-                    ).permitAll();
-
-                    if (environment.acceptsProfiles(Profiles.of("dev"))) {
-                        authorize.requestMatchers(
-                                "/swagger-ui.html",
-                                "/swagger-ui/**",
-                                "/v3/api-docs/**",
-                                "/v3/api-docs.yaml"
-                        ).permitAll();
-                    }
-
-                    authorize.anyRequest().authenticated();
-                })
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(publicEndpoints).permitAll()
+                        .anyRequest().authenticated()
+                )
                 .exceptionHandling(exception -> exception
                         .authenticationEntryPoint((request, response, error) ->
                                 responseWriter.writeErrorResponse(
@@ -73,11 +91,14 @@ public class SecurityConfig {
                                         GlobalErrorCode.FORBIDDEN
                                 )))
                 .addFilterBefore(
-                        new BearerAuthenticationFilter(authTokenService, responseWriter),
+                        new BearerAuthenticationFilter(
+                                authTokenService,
+                                responseWriter,
+                                publicEndpoints
+                        ),
                         UsernamePasswordAuthenticationFilter.class
                 );
 
         return http.build();
     }
-
 }
