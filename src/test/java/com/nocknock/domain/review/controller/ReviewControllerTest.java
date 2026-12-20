@@ -1,5 +1,6 @@
 package com.nocknock.domain.review.controller;
 
+import com.nocknock.domain.auth.service.AuthTokenService;
 import com.nocknock.domain.review.entity.Review;
 import com.nocknock.domain.review.exception.ReviewErrorCode;
 import com.nocknock.domain.review.service.ReviewRequestService;
@@ -50,6 +51,9 @@ class ReviewControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private AuthTokenService authTokenService;
 
     @MockitoBean
     private ReviewRequestService reviewRequestService;
