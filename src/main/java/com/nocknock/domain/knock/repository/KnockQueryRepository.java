@@ -9,6 +9,8 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Types;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 @Repository
 @RequiredArgsConstructor
@@ -39,5 +41,20 @@ public class KnockQueryRepository {
                         row.getInt("price"), row.getString("image_url")
                 )
         ));
+    }
+
+    public Optional<ProductDetails> findProductDetails(long productId) {
+        return jdbcTemplate.query("""
+                SELECT p.name AS product_name, a.name AS advertiser_name, p.price, p.image_url, p.features
+                FROM products p
+                JOIN advertisers a ON a.id = p.advertiser_id
+                WHERE p.id = :productId
+                """, Map.of("productId", productId), (row, rowNumber) -> new ProductDetails(
+                row.getString("product_name"), row.getString("advertiser_name"),
+                row.getInt("price"), row.getString("image_url"), row.getString("features")
+        )).stream().findFirst();
+    }
+
+    public record ProductDetails(String name, String advertiserName, int price, String imageUrl, String features) {
     }
 }
