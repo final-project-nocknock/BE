@@ -13,11 +13,15 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 
 @Service
 @RequiredArgsConstructor
 public class ReviewRequestService {
+
+    // 워커 2개와 대기열 20건 기준으로 접수 후 대기 시간과 60초 심사 시간을 합쳐 여유를 둔다.
+    private static final Duration STALE_REVIEW_AGE = Duration.ofMinutes(15);
 
     private final ReviewRequestRepository requestRepository;
     private final ReviewRepository reviewRepository;
@@ -35,13 +39,17 @@ public class ReviewRequestService {
         if (!"OPEN".equals(need.status())) {
             throw new CustomException(ReviewErrorCode.NEED_CLOSED);
         }
-        if (reviewRepository.existsByNeedIdAndStatus(needId, Review.Status.PROCESSING)) {
+        var processingReviews = reviewRepository.findAllByNeedIdAndStatus(needId, Review.Status.PROCESSING);
+        var acceptedAt = LocalDateTime.now(clock);
+        var staleBefore = acceptedAt.minus(STALE_REVIEW_AGE);
+        if (processingReviews.stream().anyMatch(review -> review.getStartedAt().isAfter(staleBefore))) {
             throw new CustomException(ReviewErrorCode.REVIEW_IN_PROGRESS);
         }
 
         var snapshot = requestRepository.findCriteriaSnapshot(userId, need.categoryId())
                 .orElseThrow(() -> new CustomException(ReviewErrorCode.CRITERIA_NOT_FOUND));
-        var review = reviewRepository.save(new Review(needId, snapshot, LocalDateTime.now(clock)));
+        processingReviews.forEach(review -> review.fail("처리 시간이 초과된 심사입니다.", acceptedAt));
+        var review = reviewRepository.save(new Review(needId, snapshot, acceptedAt));
         eventPublisher.publishEvent(new ReviewRequested(review.getId()));
         return new AcceptedReview(review.getNeedId(), review.getId(), review.getStatus());
     }

@@ -53,7 +53,7 @@ class ReviewRequestServiceTest {
         assertEquals(new ReviewRequestService.AcceptedReview(NEED_ID, REVIEW_ID, Review.Status.PROCESSING), response);
         var order = inOrder(requestRepository, reviewRepository, events);
         order.verify(requestRepository).findOwnedNeedForUpdate(NEED_ID, USER_ID);
-        order.verify(reviewRepository).existsByNeedIdAndStatus(NEED_ID, Review.Status.PROCESSING);
+        order.verify(reviewRepository).findAllByNeedIdAndStatus(NEED_ID, Review.Status.PROCESSING);
         order.verify(requestRepository).findCriteriaSnapshot(USER_ID, CATEGORY_ID);
         order.verify(reviewRepository).save(any(Review.class));
         order.verify(events).publishEvent(new ReviewRequestService.ReviewRequested(REVIEW_ID));
@@ -98,13 +98,38 @@ class ReviewRequestServiceTest {
     @Test
     void rejectsAnotherRequestWhenAReviewIsAlreadyProcessing() {
         prepareOpenNeed();
-        when(reviewRepository.existsByNeedIdAndStatus(NEED_ID, Review.Status.PROCESSING)).thenReturn(true);
+        var activeReview = new Review(NEED_ID, new ReviewCriteriaSnapshot(210_000, List.of()),
+                LocalDateTime.now(clock).minusMinutes(15).plusSeconds(1));
+        when(reviewRepository.findAllByNeedIdAndStatus(NEED_ID, Review.Status.PROCESSING))
+                .thenReturn(List.of(activeReview));
 
         var error = assertThrows(CustomException.class, () -> service.requestReview(NEED_ID, USER_ID));
 
         assertEquals(ReviewErrorCode.REVIEW_IN_PROGRESS, error.getErrorCode());
+        assertEquals(Review.Status.PROCESSING, activeReview.getStatus());
         verify(requestRepository, never()).findCriteriaSnapshot(USER_ID, CATEGORY_ID);
         verify(reviewRepository, never()).save(any(Review.class));
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    void failsTheExpiredReviewAndAcceptsAnotherWithTheCurrentCriteria() {
+        var oldSnapshot = new ReviewCriteriaSnapshot(210_000, List.of());
+        var newSnapshot = new ReviewCriteriaSnapshot(190_000, List.of());
+        var staleReview = new Review(NEED_ID, oldSnapshot, LocalDateTime.now(clock).minusMinutes(15));
+        ReflectionTestUtils.setField(staleReview, "id", REVIEW_ID - 1);
+        prepareSuccessfulRequest(newSnapshot);
+        when(reviewRepository.findAllByNeedIdAndStatus(NEED_ID, Review.Status.PROCESSING))
+                .thenReturn(List.of(staleReview));
+
+        var response = service.requestReview(NEED_ID, USER_ID);
+
+        assertEquals(new ReviewRequestService.AcceptedReview(NEED_ID, REVIEW_ID, Review.Status.PROCESSING), response);
+        assertEquals(Review.Status.FAILED, staleReview.getStatus());
+        assertEquals(LocalDateTime.now(clock), staleReview.getCompletedAt());
+        assertEquals("처리 시간이 초과된 심사입니다.", staleReview.getErrorMessage());
+        assertEquals(oldSnapshot, staleReview.getCriteriaSnapshot());
+        verify(events).publishEvent(new ReviewRequestService.ReviewRequested(REVIEW_ID));
     }
 
     @Test

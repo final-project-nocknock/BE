@@ -186,6 +186,21 @@ class ReviewCompletionServiceTest {
     }
 
     @Test
+    void doesNotCreateKnocksWhenAnExpiredReviewFinishesLate() {
+        var review = pendingReview();
+        var input = input(review, List.of(candidate(1L, 198_000)));
+        var result = new ProductReviewService.Result(1, List.of(), List.of(passedProduct(1L, 90, PASS)));
+        review.fail("처리 시간이 초과된 심사입니다.", LocalDateTime.now(CLOCK));
+
+        assertThrows(IllegalStateException.class, () -> service.complete(input, result));
+
+        assertEquals(Review.Status.FAILED, review.getStatus());
+        assertNull(review.getKnockCount());
+        verifyNoInteractions(knockRepository);
+        verify(transactionManager).rollback(transaction);
+    }
+
+    @Test
     void rejectsASelectedProductFromAnotherCategory() {
         var review = pendingReview();
         var result = new ProductReviewService.Result(1, List.of(), List.of(passedProduct(1L, 90, PASS)));
