@@ -30,6 +30,10 @@ public class BaseResponse<T> {
         );
     }
 
+    public static <T> BaseResponse<T> accepted(T data, String message) {
+        return new BaseResponse<>(true, "COMMON202", message, data);
+    }
+
     public static <T> BaseResponse<T> error(
             String code, String message
     ) {
