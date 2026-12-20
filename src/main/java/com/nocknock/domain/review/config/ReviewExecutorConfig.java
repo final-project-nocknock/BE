@@ -15,6 +15,7 @@ public class ReviewExecutorConfig {
         executor.setQueueCapacity(20);
         executor.setThreadNamePrefix("review-");
         executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(70);
         return executor;
     }
 }
