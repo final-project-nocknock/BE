@@ -54,9 +54,11 @@ public class Review extends BaseTimeEntity {
     @Column(name = "rejection_counts")
     private Map<String, Integer> rejectionCounts;
 
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     @Column(name = "started_at", nullable = false)
     private LocalDateTime startedAt;
 
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
