@@ -83,8 +83,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     private ResponseEntity<BaseResponse<Void>> buildErrorResponse(
             BaseErrorCode errorCode
     ) {
+        HttpHeaders headers = new HttpHeaders();
+
+        if (errorCode == GlobalErrorCode.UNAUTHORIZED) {
+            headers.set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+        }
+
         return ResponseEntity
                 .status(errorCode.getHttpStatus())
+                .headers(headers)
                 .body(BaseResponse.error(
                         errorCode.getCode(),
                         errorCode.getMessage()
