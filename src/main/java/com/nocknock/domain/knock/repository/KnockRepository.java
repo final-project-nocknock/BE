@@ -18,4 +18,7 @@ public interface KnockRepository extends JpaRepository<Knock, Long> {
 
     @Query("select knock.productId from Knock knock where knock.userId = :userId")
     Set<Long> findDeliveredProductIds(@Param("userId") long userId);
+
+    @Query("select knock.needId from Knock knock where knock.id = :id and knock.userId = :userId")
+    Optional<Long> findOwnedNeedId(@Param("id") long id, @Param("userId") long userId);
 }
