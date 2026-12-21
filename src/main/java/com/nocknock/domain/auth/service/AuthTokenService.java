@@ -56,6 +56,22 @@ public class AuthTokenService {
 
     @Transactional(readOnly = true)
     public Long getUserIdByToken(String accessToken) {
+        return getValidAuthToken(accessToken).getUser().getId();
+    }
+
+    @Transactional
+    public void updateAuthTokenRevocation(String accessToken) {
+        AuthToken authToken = getValidAuthToken(accessToken);
+
+        LocalDateTime now = LocalDateTime.ofInstant(
+                clock.instant().truncatedTo(ChronoUnit.MICROS),
+                ZoneOffset.UTC
+        );
+
+        authToken.revoke(now);
+    }
+
+    private AuthToken getValidAuthToken(String accessToken) {
         if (accessToken == null
                 || !TOKEN_PATTERN.matcher(accessToken).matches()) {
             throw new CustomException(GlobalErrorCode.UNAUTHORIZED);
@@ -77,6 +93,6 @@ public class AuthTokenService {
             throw new CustomException(GlobalErrorCode.UNAUTHORIZED);
         }
 
-        return authToken.getUser().getId();
+        return authToken;
     }
 }
