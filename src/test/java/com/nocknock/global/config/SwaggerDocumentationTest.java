@@ -3,6 +3,9 @@ package com.nocknock.global.config;
 import com.nocknock.domain.auth.controller.AuthController;
 import com.nocknock.domain.auth.service.AuthService;
 import com.nocknock.domain.auth.service.AuthTokenService;
+import com.nocknock.domain.knock.controller.KnockController;
+import com.nocknock.domain.knock.service.KnockDetailService;
+import com.nocknock.domain.knock.service.KnockQueryService;
 import com.nocknock.domain.user.controller.UserController;
 import com.nocknock.domain.user.service.UserService;
 import com.nocknock.global.exception.GlobalExceptionHandler;
@@ -24,6 +27,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -47,6 +51,12 @@ class SwaggerDocumentationTest {
 
     @MockitoBean
     private UserService userService;
+
+    @MockitoBean
+    private KnockQueryService knockQueryService;
+
+    @MockitoBean
+    private KnockDetailService knockDetailService;
 
     @Test
     void documentsBearerAuthenticationOnlyForProtectedOperation() throws Exception {
@@ -106,6 +116,29 @@ class SwaggerDocumentationTest {
         mockMvc.perform(get("/v3/api-docs/swagger-config")).andExpect(status().isOk());
     }
 
+    @Test
+    void documentsProtectedKnockEndpointsWithOnlyTheirPublicParameters() throws Exception {
+        var result = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn();
+        JsonNode paths = objectMapper.readTree(result.getResponse().getContentAsString()).path("paths");
+        JsonNode list = paths.path("/api/v1/knocks").path("get");
+        JsonNode detail = paths.path("/api/v1/knocks/{knockId}").path("get");
+        JsonNode reviewId = list.path("parameters").path(0);
+        JsonNode knockId = detail.path("parameters").path(0);
+
+        assertTrue(list.path("security").path(0).path("bearerAuth").isArray());
+        assertTrue(detail.path("security").path(0).path("bearerAuth").isArray());
+        assertEquals(1, list.path("parameters").size());
+        assertEquals("reviewId", reviewId.path("name").asString());
+        assertEquals("query", reviewId.path("in").asString());
+        assertFalse(reviewId.path("required").asBoolean());
+        assertEquals("int64", reviewId.path("schema").path("format").asString());
+        assertEquals(1, detail.path("parameters").size());
+        assertEquals("knockId", knockId.path("name").asString());
+        assertEquals("path", knockId.path("in").asString());
+        assertTrue(knockId.path("required").asBoolean());
+        assertTrue(detail.path("responses").has("404"));
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration(exclude = {
             DataSourceAutoConfiguration.class,
@@ -114,7 +147,7 @@ class SwaggerDocumentationTest {
     })
     @Import({
             SwaggerConfig.class, SecurityConfig.class, CorsConfig.class,
-            AuthController.class, UserController.class, GlobalExceptionHandler.class
+            AuthController.class, UserController.class, KnockController.class, GlobalExceptionHandler.class
     })
     static class TestApplication {
     }
