@@ -9,6 +9,12 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum AuthErrorCode implements BaseErrorCode {
 
+    INVALID_CREDENTIALS(
+            "AUTH401",
+            "이메일이나 비밀번호가 맞지 않습니다.",
+            HttpStatus.UNAUTHORIZED
+    ),
+
     EMAIL_ALREADY_EXISTS(
             "AUTH409",
             "이미 가입된 이메일입니다.",
