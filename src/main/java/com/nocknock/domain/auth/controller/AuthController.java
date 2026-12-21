@@ -3,6 +3,7 @@ package com.nocknock.domain.auth.controller;
 import com.nocknock.domain.auth.dto.request.CreateUserRequest;
 import com.nocknock.domain.auth.dto.response.AuthResponse;
 import com.nocknock.domain.auth.service.AuthService;
+import com.nocknock.domain.auth.dto.request.LoginUserRequest;
 import com.nocknock.global.common.BaseResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,5 +31,17 @@ public class AuthController {
             @Valid @RequestBody CreateUserRequest request
     ) {
         return BaseResponse.success(authService.createUser(request));
+    }
+
+    @Operation(
+            summary = "로그인",
+            description = "이메일과 비밀번호를 검증하고 30일 유효 토큰을 발급합니다. "
+                    + "이메일이나 비밀번호가 일치하지 않으면 AUTH401을 반환합니다."
+    )
+    @PostMapping("/login")
+    public BaseResponse<AuthResponse> createLogin(
+            @Valid @RequestBody LoginUserRequest request
+    ) {
+        return BaseResponse.success(authService.createLogin(request));
     }
 }

@@ -49,6 +49,11 @@ public class SecurityConfig {
                 "/api/v1/auth/signup"
         ));
 
+        matchers.add(paths.matcher(
+                HttpMethod.POST,
+                "/api/v1/auth/login"
+        ));
+
         if (environment.acceptsProfiles(Profiles.of("dev"))) {
             matchers.add(paths.matcher("/swagger-ui.html"));
             matchers.add(paths.matcher("/swagger-ui/**"));
@@ -72,7 +77,10 @@ public class SecurityConfig {
         http
                 .cors(Customizer.withDefaults())
                 .csrf(csrf -> csrf
-                        .ignoringRequestMatchers("/api/v1/auth/signup"))
+                        .ignoringRequestMatchers(
+                                "/api/v1/auth/signup",
+                                "/api/v1/auth/login"
+                        ))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize

@@ -8,6 +8,8 @@ import com.nocknock.domain.user.dto.response.UserResponse;
 import com.nocknock.domain.user.entity.User;
 import com.nocknock.domain.user.repository.UserRepository;
 import com.nocknock.global.exception.CustomException;
+import com.nocknock.domain.auth.dto.request.LoginUserRequest;
+import com.nocknock.domain.user.entity.UserType;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -47,6 +49,26 @@ public class AuthService {
         AuthTokenResponse token = authTokenService.createAuthToken(savedUser);
 
         return AuthResponse.from(token, UserResponse.from(savedUser));
+    }
+
+    @Transactional
+    public AuthResponse createLogin(LoginUserRequest request) {
+        User user = userRepository.findByEmail(request.getEmail())
+                .orElseThrow(() ->
+                        new CustomException(AuthErrorCode.INVALID_CREDENTIALS)
+                );
+
+        if (user.getUserType() != UserType.MEMBER
+                || user.getPasswordHash() == null
+                || !passwordEncoder.matches(
+                request.getPassword(), user.getPasswordHash()
+        )) {
+            throw new CustomException(AuthErrorCode.INVALID_CREDENTIALS);
+        }
+
+        AuthTokenResponse token = authTokenService.createAuthToken(user);
+
+        return AuthResponse.from(token, UserResponse.from(user));
     }
 
     private boolean isEmailDuplicate(Throwable exception) {
