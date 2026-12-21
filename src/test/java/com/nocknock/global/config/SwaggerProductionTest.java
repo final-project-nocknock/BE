@@ -2,6 +2,8 @@ package com.nocknock.global.config;
 
 import com.nocknock.domain.auth.service.AuthService;
 import com.nocknock.domain.auth.service.AuthTokenService;
+import com.nocknock.domain.knock.service.KnockDetailService;
+import com.nocknock.domain.knock.service.KnockQueryService;
 import com.nocknock.domain.user.service.UserService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +34,12 @@ class SwaggerProductionTest {
 
     @MockitoBean
     private UserService userService;
+
+    @MockitoBean
+    private KnockQueryService knockQueryService;
+
+    @MockitoBean
+    private KnockDetailService knockDetailService;
 
     @Test
     void disablesSwaggerUiAndApiDocsEvenForAuthenticatedRequests() throws Exception {

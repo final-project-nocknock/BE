@@ -59,6 +59,7 @@ public class Knock extends BaseTimeEntity {
     @Column(name = "sort_order", nullable = false)
     private int sortOrder;
 
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     @Column(name = "opened_at")
     private LocalDateTime openedAt;
 
@@ -84,6 +85,13 @@ public class Knock extends BaseTimeEntity {
         this.fitScore = fitScore;
         this.recommendationReason = recommendationReason;
         this.sortOrder = sortOrder;
+    }
+
+    public void open(LocalDateTime openedAt) {
+        if (status == Status.WAITING) {
+            this.status = Status.OPENED;
+            this.openedAt = openedAt;
+        }
     }
 
     public enum Status {

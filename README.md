@@ -113,51 +113,112 @@ DB 제약과 별개로 다음 항목을 구현한다.
 
 기존 SQL 실행 검증 25개 항목을 통과했다. 실행 서버 버전은 `26.10.0`이며, MySQL 8.0.16 이상을 대상으로 작성했다. 팀에서 사용하는 MySQL 버전과 실제 엔티티 매핑에 대해서는 추가 확인이 필요하다.
 
-## 회원가입 구현 및 테스트
+## 인증 API
 
-- API: `POST /api/v1/auth/signup`
-- 가입 시 MEMBER 사용자와 30일 유효 Bearer 토큰을 생성한다.
+| 기능 | 메서드 | 경로 | Bearer 인증 |
+| --- | --- | --- | --- |
+| 회원가입 | POST | `/api/v1/auth/signup` | 불필요 |
+| 로그인 | POST | `/api/v1/auth/login` | 불필요 |
+| 로그아웃 | POST | `/api/v1/auth/logout` | 필요 |
+| 내 정보 조회 | GET | `/api/v1/users/me` | 필요 |
+| 온보딩 완료 | PATCH | `/api/v1/users/me/onboarding` | 필요 |
+
+- 회원가입, 로그인, 토큰 발급·저장, Bearer 인증, 로그아웃, 내 정보 조회 및 온보딩 완료 API를 구현했다.
 - 비밀번호는 PBKDF2 해시로, 인증 토큰은 SHA-256 해시로 저장한다.
-- 원문 비밀번호와 토큰은 로그에 남기지 않는다.
+- 원문 비밀번호와 토큰은 로그, Git 저장소, 이슈 및 PR 본문에 남기지 않는다.
+
+### 공통 응답
+
+일반 JSON 응답은 `BaseResponse`의 `success`, `code`, `message`, `data` 형식을 사용한다.
+
+- 실제 HTTP 상태와 응답 코드의 상태를 일치시킨다.
+- 반환할 데이터가 없거나 오류가 발생하면 `data`는 `null`이다.
+- 서버 내부 오류와 Stack Trace는 응답에 노출하지 않는다.
+
+## 회원가입
+
+```http
+POST /api/v1/auth/signup
+Content-Type: application/json
+```
+
+요청 예시:
+
+```json
+{
+  "email": "user@example.com",
+  "password": "Example123!"
+}
+```
+
+- MEMBER 사용자를 생성하고 30일 유효 Bearer 토큰을 발급한다.
+- 이메일은 앞뒤 공백을 제거하고 소문자로 정규화한다.
+- 비밀번호는 공백 제거 및 대소문자 변환 없이 사용한다.
 - 회원과 토큰 저장은 하나의 트랜잭션으로 처리한다.
-- 회원가입, 토큰 발급·저장, Bearer 인증, 내 정보 조회 및 온보딩 완료 API를 구현했다.
-- 아래 사용·검증 절차는 회원가입으로 발급받은 토큰을 기준으로 한다.
+- 성공 시 토큰과 사용자 정보를 `data`에 반환한다.
 
-### 테스트 실행
+| 상황 | HTTP 상태 | 응답 코드 |
+| --- | --- | --- |
+| 회원가입 성공 | `200` | `COMMON200` |
+| 요청 형식·입력값 오류 | `400` | `COMMON400` |
+| 이미 가입된 이메일 | `409` | `AUTH409` |
 
-통합 테스트에는 실행 중인 Docker 호환 엔진이 필요하다. Testcontainers가 별도 MySQL 8.4 컨테이너를 생성하므로 로컬 개발 DB의 데이터를 사용하지 않는다. 최초 실행 시 컨테이너 이미지를 다운로드한다.
+## 로그인
 
-테스트별 DB는 다음과 같이 분리한다.
+```http
+POST /api/v1/auth/login
+Content-Type: application/json
+```
 
-| 테스트 클래스 | 테스트 DB |
+요청 예시:
+
+```json
+{
+  "email": "user@example.com",
+  "password": "Example123!"
+}
+```
+
+예시 값은 실제 로컬에서 가입한 계정 정보로 바꾼다.
+
+- 이메일은 회원가입과 동일하게 앞뒤 공백 제거 후 소문자로 정규화한다.
+- 이메일은 필수이며 올바른 이메일 형식과 최대 255자 제한을 검증한다.
+- 비밀번호는 필수이며 현재 회원가입 정책과 동일하게 8~64자를 검증한다.
+- 비밀번호 원문을 변경하지 않고 기존 PasswordEncoder의 `matches()`로 검증한다.
+- 로그인 성공 시 기존 사용자에게 새로운 30일 유효 토큰을 발급한다.
+- 로그인마다 별도의 토큰을 발급하며 기존의 유효 토큰은 유지한다.
+- 로그인 API는 Bearer 토큰 없이 호출할 수 있다.
+- Authorization 헤더에 만료되거나 폐기된 토큰이 남아 있어도 이메일·비밀번호로 로그인할 수 있다.
+
+성공 응답의 `data`에는 다음 필드를 포함한다.
+
+| 필드 | 설명 |
 | --- | --- |
-| `AuthSignupIntegrationTest` | `nocknock_test` |
-| `AuthTokenAuthenticationIntegrationTest` | `nocknock_token_test` |
-| `UserOnboardingIntegrationTest` | `nocknock_onboarding_test` |
+| `accessToken` | 발급한 토큰 원문 |
+| `tokenType` | `Bearer` |
+| `expiresIn` | 유효기간(초), `2592000` |
+| `expiresAt` | 만료 시각(UTC) |
+| `user` | 기존 UserResponse 형식의 사용자 정보 |
 
-회원가입 통합 테스트만 실행:
+사용자 정보에는 비밀번호와 비밀번호 해시를 포함하지 않으며, 인증 응답에 토큰 해시를 포함하지 않는다.
 
-```bash
-bash gradlew test --tests '*AuthSignupIntegrationTest'
+| 상황 | HTTP 상태 | 응답 코드 |
+| --- | --- | --- |
+| 로그인 성공 | `200` | `COMMON200` |
+| 요청 형식·입력값 오류 | `400` | `COMMON400` |
+| 이메일·비밀번호 불일치 | `401` | `AUTH401` |
+
+이메일이 없거나 비밀번호가 일치하지 않는 경우 모두 다음 메시지를 반환한다.
+
+```text
+이메일이나 비밀번호가 맞지 않습니다.
 ```
-
-전체 빌드·테스트:
-
-```bash
-bash gradlew build
-```
-
-- Docker가 없는 경우 통합 테스트를 건너뛰지 않고 실패로 처리한다.
-- 테스트 결과는 `build/reports/tests/test/index.html`에서 확인한다.
-- 회원가입 통합 테스트는 정상 저장, 일반 중복 가입, 실제 DB UNIQUE 위반 처리, 토큰 저장 실패 시 사용자 롤백을 검증한다.
-- 일반 앱 실행은 기존 DB 환경 변수 설정을 사용한다.
-- 통합 테스트용 DB 접속 정보는 Testcontainers가 제공한다.
 
 ## Bearer 인증 및 내 정보 조회
 
 ### 인증 방법
 
-회원가입 응답의 `data.accessToken`을 사용한다. 인증이 필요한 API를 호출할 때 다음 HTTP 요청 헤더를 전달한다.
+회원가입 또는 로그인 응답의 `data.accessToken`을 사용한다. 인증이 필요한 API를 호출할 때 다음 HTTP 요청 헤더를 전달한다.
 
 ```http
 Authorization: Bearer {accessToken}
@@ -170,7 +231,6 @@ Authorization: Bearer {accessToken}
 - 서버는 전달받은 토큰을 해시로 변환한 뒤 DB에서 조회하고 만료·폐기 여부를 확인한다.
 - 인증에는 Authorization 헤더를 사용한다. 쿼리 파라미터로 전달한 토큰은 인증에 사용하지 않는다.
 - HTTP 세션에 인증 정보를 유지하지 않으며 요청마다 토큰을 검증한다.
-- 원문 토큰과 비밀번호를 로그, Git 저장소, 이슈 및 PR 본문에 남기지 않는다.
 
 ### 내 정보 조회
 
@@ -189,7 +249,7 @@ Authorization: Bearer {accessToken}
 | `onboardingCompletedAt` | 온보딩 완료 시각. 미완료 시 `null` |
 | `createdAt` | 가입 시각 |
 
-내 정보 응답에는 비밀번호 해시, 토큰 원문 및 토큰 해시를 포함하지 않는다.
+내 정보 응답에는 비밀번호, 비밀번호 해시, 토큰 원문 및 토큰 해시를 포함하지 않는다.
 
 | 상황 | HTTP 상태 | 응답 코드 |
 | --- | --- | --- |
@@ -197,7 +257,39 @@ Authorization: Bearer {accessToken}
 | 토큰 누락·형식 오류·미등록·만료·폐기 등 인증 실패 | `401` | `COMMON401` |
 | 인증 처리 중 예상하지 못한 서버 오류 | `500` | `COMMON500` |
 
-일반 JSON 응답은 `success`, `code`, `message`, `data` 형식의 `BaseResponse`를 사용한다. 오류 응답의 `data`는 `null`이며 서버 내부 오류와 Stack Trace를 노출하지 않는다.
+## 로그아웃
+
+```http
+POST /api/v1/auth/logout
+Authorization: Bearer {accessToken}
+```
+
+요청 본문은 필요하지 않다.
+
+- Authorization 헤더에 담긴 현재 토큰만 폐기한다.
+- 사용자 ID나 별도의 토큰을 요청 본문·쿼리로 지정하여 폐기 대상을 변경할 수 없다.
+- 토큰 행을 삭제하지 않고 `revoked_at`에 폐기 시각을 기록한다.
+- 폐기한 토큰은 이후 인증에 사용할 수 없다.
+- 같은 사용자의 다른 유효 토큰은 유지한다.
+- 브라우저의 토큰 삭제와 시작 화면 이동은 프론트엔드에서 처리한다.
+
+| 상황 | HTTP 상태 | 응답 코드 |
+| --- | --- | --- |
+| 로그아웃 성공 | `200` | `COMMON200` |
+| 토큰 누락·형식 오류·미등록·만료·폐기 | `401` | `COMMON401` |
+
+성공 응답:
+
+```json
+{
+  "success": true,
+  "code": "COMMON200",
+  "message": "요청이 성공적으로 처리되었습니다.",
+  "data": null
+}
+```
+
+이미 폐기된 토큰으로 다시 로그아웃하면 `401 / COMMON401`을 반환한다.
 
 ## 온보딩 완료
 
@@ -247,44 +339,112 @@ Authorization: Bearer {accessToken}
 
 `onboarding_completed_at`은 `@JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)`으로 매핑한다. 계산한 UTC LocalDateTime을 DATETIME(6)에 그대로 저장하고, JDBC 직접 조회로 실제 저장 값까지 검증한다.
 
-## Swagger에서 인증 및 온보딩 확인하기
+## Swagger에서 사용하기
 
-1. 기존 DB 환경 변수를 설정하고 `dev` 프로필로 애플리케이션을 실행한다.
-2. `http://localhost:8080/swagger-ui/index.html`에 접속한다.
-3. `POST /api/v1/auth/signup`에서 사용하지 않은 이메일로 회원가입한다.
-4. 응답의 `data.accessToken` 값을 복사한다.
-5. Swagger의 `Authorize` 버튼을 누른다.
-6. 토큰 값만 입력한다. `Bearer ` 접두사는 Swagger가 자동으로 붙인다.
-7. `GET /api/v1/users/me`에서 `onboardingCompleted: false`인지 확인한다.
-8. 요청 본문 없이 `PATCH /api/v1/users/me/onboarding`을 호출한다.
-9. `onboardingCompleted: true`와 완료 시각이 반환되는지 확인한다.
-10. 내 정보 조회에서도 같은 완료 상태와 시각이 반환되는지 확인한다.
-11. 완료 API를 다시 호출해 최초 완료 시각이 유지되는지 확인한다.
-12. Swagger의 `Logout`으로 인증 값을 지운 뒤 완료 API를 호출해 `401 / COMMON401`인지 확인한다.
+기존 DB 환경 변수를 설정하고 `dev` 프로필로 애플리케이션을 실행한다.
 
-Swagger의 Authorize 창에 있는 `Logout`은 Swagger에 저장한 인증 값을 제거하는 기능이다.
+접속 주소:
+
+```text
+http://localhost:8080/swagger-ui/index.html
+```
+
+### 로그인 및 내 정보 조회
+
+1. 계정이 없다면 `POST /api/v1/auth/signup`으로 가입한다.
+2. `POST /api/v1/auth/login`에 가입한 이메일·비밀번호를 입력한다.
+3. 응답의 `data.accessToken` 값을 복사한다.
+4. Swagger의 `Authorize` 버튼을 누른다.
+5. 토큰 값만 입력한다. `Bearer ` 접두사는 Swagger가 자동으로 붙인다.
+6. `GET /api/v1/users/me`를 호출해 본인 정보가 반환되는지 확인한다.
+
+### 온보딩 완료 확인
+
+1. 온보딩 미완료 계정의 토큰을 Authorize에 입력한다.
+2. 내 정보 조회에서 `onboardingCompleted: false`인지 확인한다.
+3. 요청 본문 없이 `PATCH /api/v1/users/me/onboarding`을 호출한다.
+4. `onboardingCompleted: true`와 서버의 UTC 완료 시각이 반환되는지 확인한다.
+5. 내 정보 조회에서도 같은 완료 상태와 시각이 반환되는지 확인한다.
+6. 완료 API를 다시 호출해 최초 완료 시각이 유지되는지 확인한다.
+
+### 로그아웃 및 다른 토큰 유지 확인
+
+1. 같은 계정으로 두 번 로그인해 토큰 A와 토큰 B를 받는다.
+2. Authorize에 토큰 A를 입력한다.
+3. 내 정보 조회가 성공하는지 확인한다.
+4. `POST /api/v1/auth/logout`을 호출한다.
+5. `200 / COMMON200`, `data: null`인지 확인한다.
+6. 토큰 A를 유지한 상태로 내 정보 조회를 다시 호출한다.
+7. `401 / COMMON401`인지 확인한다.
+8. Authorize 값을 토큰 B로 바꾼다.
+9. 내 정보 조회가 다시 성공하는지 확인한다.
+
+Swagger의 Authorize 창에 있는 `Logout` 버튼은 Swagger에 저장한 인증 값을 제거한다. 서버 토큰 폐기는 `POST /api/v1/auth/logout` API를 호출해야 한다.
 
 운영 환경인 `prod` 프로필에서는 Swagger UI와 API 문서를 비활성화한다.
 
-## Bearer 인증 통합 테스트
+## 테스트 실행
 
-Docker 호환 엔진을 실행한 뒤 백엔드 프로젝트 최상위에서 실행한다.
+통합 테스트에는 실행 중인 Docker 호환 엔진이 필요하다. Testcontainers가 별도 MySQL 8.4 컨테이너를 생성하므로 로컬 개발 DB의 데이터를 사용하지 않는다. 최초 실행 시 컨테이너 이미지를 다운로드한다.
+
+| 테스트 클래스 | 테스트 DB |
+| --- | --- |
+| `AuthSignupIntegrationTest` | `nocknock_test` |
+| `AuthTokenAuthenticationIntegrationTest` | `nocknock_token_test` |
+| `AuthLoginLogoutIntegrationTest` | `nocknock_login_logout_test` |
+| `UserOnboardingIntegrationTest` | `nocknock_onboarding_test` |
+
+프로젝트 루트의 SQL 세 개를 테스트 DB에 자동 적용한 뒤 JPA 매핑을 검증한다.
+
+### 회원가입 통합 테스트
+
+```bash
+bash gradlew test --tests '*AuthSignupIntegrationTest'
+```
+
+다음을 검증한다.
+
+- 정상 회원가입과 비밀번호·토큰 해시 저장
+- 일반 중복 가입 처리
+- 실제 DB UNIQUE 위반 처리
+- 토큰 저장 실패 시 사용자 저장 롤백
+
+### Bearer 인증 통합 테스트
 
 ```bash
 bash gradlew test --tests '*AuthTokenAuthenticationIntegrationTest'
 ```
 
-다음 항목을 검증한다.
+다음을 검증한다.
 
-- 회원가입 → 토큰 발급 → 내 정보 조회가 정상 동작한다.
-- 인증된 사용자 본인의 정보만 반환하며 다른 사용자 ID를 요청해도 조회 대상이 바뀌지 않는다.
-- 만료 직전에는 인증에 성공하고 만료 시각에 도달하거나 지난 토큰은 차단한다.
-- DB에 폐기 상태를 저장한 토큰은 차단하고 다른 유효 토큰은 정상 인증한다.
-- 변조한 토큰은 차단하고 원래의 유효 토큰은 정상 인증한다.
-- Authorization 헤더가 없거나 쿼리 파라미터로만 토큰을 전달하면 인증에 실패한다.
-- 내 정보 응답에 비밀번호 해시나 토큰 관련 값이 포함되지 않는다.
+- 회원가입 → 토큰 발급 → 내 정보 조회
+- 인증된 사용자 본인의 정보 반환
+- 만료 직전 인증 성공 및 만료 시각부터 인증 차단
+- DB에 폐기 상태를 저장한 토큰 차단
+- 변조 토큰 차단
+- Authorization 헤더가 없거나 쿼리로만 전달한 토큰의 인증 실패
+- 내 정보 응답의 비밀번호 해시·토큰 관련 값 제외
 
-## 온보딩 통합 테스트
+### 로그인·로그아웃 통합 테스트
+
+```bash
+bash gradlew test --tests '*AuthLoginLogoutIntegrationTest'
+```
+
+다음을 검증한다.
+
+- 실제 비밀번호 검증 후 새 토큰 발급 및 내 정보 조회
+- 로그인 토큰의 DB 해시 저장과 30일 유효기간
+- 로그아웃 API 호출 후 DB의 폐기 시각 저장
+- 폐기된 토큰의 내 정보 조회 및 반복 로그아웃 차단
+- 같은 사용자의 다른 로그인 토큰과 가입 토큰 유지
+- 없는 이메일·잘못된 비밀번호에 동일한 로그인 실패 응답 반환
+- 로그인 실패 시 새 사용자·토큰 생성 없음
+- 폐기된 토큰이 헤더에 남아 있는 상태에서 재로그인
+- 만료 시각에 도달한 토큰의 로그아웃 차단
+- Authorization 헤더 없이 쿼리로만 토큰을 전달한 로그아웃 차단
+
+### 온보딩 통합 테스트
 
 ```bash
 bash gradlew test --tests '*UserOnboardingIntegrationTest'
@@ -310,16 +470,19 @@ bash gradlew test --tests '*UserOnboardingIntegrationTest'
 
 통합 테스트의 요청·응답 자동 출력은 비활성화해 원문 토큰이 출력되지 않도록 한다.
 
-## 전체 검증
+토큰 인증·로그인·로그아웃·온보딩 통합 테스트는 Clock만 제어한다. 인증 필터·서비스·Repository·비밀번호 검증·토큰 생성과 해시 변환은 실제 구현을 사용한다.
+
+테스트 클래스에는 전체 요청을 감싸는 `@Transactional`을 적용하지 않는다. API 요청의 트랜잭션 종료 후 DB를 다시 조회해 저장 결과를 확인한다.
+
+### 전체 빌드 및 테스트
 
 ```bash
 bash gradlew build
 ```
 
-인증 필터의 잘못된 헤더·중복 헤더 처리, 서비스 처리, 온보딩 도메인 메서드, API 보안 설정, Swagger 문서 및 운영 환경 문서 비활성화는 별도 테스트로 검증한다.
-
-테스트 결과는 다음 파일에서 확인한다.
-
-```text
-build/reports/tests/test/index.html
-```
+- Docker가 없는 경우 통합 테스트를 건너뛰지 않고 실패로 처리한다.
+- 테스트 결과는 `build/reports/tests/test/index.html`에서 확인한다.
+- 일반 앱 실행은 기존 DB 환경 변수 설정을 사용한다.
+- 통합 테스트용 DB 접속 정보는 Testcontainers가 제공한다.
+- 통합 테스트의 요청·응답 자동 출력은 비활성화한다.
+- 요청 검증, 서비스 처리, 인증 필터, API 보안 설정, Swagger 문서 및 운영 환경 문서 비활성화는 별도 테스트로 검증한다.
