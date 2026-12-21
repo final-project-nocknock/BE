@@ -1,6 +1,8 @@
 package com.nocknock.domain.knock.entity;
 
+import com.nocknock.domain.knock.exception.KnockErrorCode;
 import com.nocknock.global.common.BaseTimeEntity;
+import com.nocknock.global.exception.CustomException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -63,6 +65,7 @@ public class Knock extends BaseTimeEntity {
     @Column(name = "opened_at")
     private LocalDateTime openedAt;
 
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     @Column(name = "decided_at")
     private LocalDateTime decidedAt;
 
@@ -100,5 +103,13 @@ public class Knock extends BaseTimeEntity {
         ADMITTED,
         RETURNED,
         EXPIRED
+    }
+
+    public void admit(LocalDateTime decidedAt) {
+        if (status != Status.OPENED) {
+            throw new CustomException(KnockErrorCode.KNOCK_CONFLICT);
+        }
+        this.status = Status.ADMITTED;
+        this.decidedAt = decidedAt;
     }
 }

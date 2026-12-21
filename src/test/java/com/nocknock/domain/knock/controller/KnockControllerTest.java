@@ -1,6 +1,7 @@
 package com.nocknock.domain.knock.controller;
 
 import com.nocknock.domain.auth.service.AuthTokenService;
+import com.nocknock.domain.knock.dto.response.KnockAdmitResponse;
 import com.nocknock.domain.knock.dto.response.KnockDetailResponse;
 import com.nocknock.domain.knock.dto.response.KnockDetailResponse.Check;
 import com.nocknock.domain.knock.dto.response.KnockDetailResponse.Feature;
@@ -10,6 +11,7 @@ import com.nocknock.domain.knock.dto.response.KnockListResponse.KnockSummary;
 import com.nocknock.domain.knock.dto.response.KnockListResponse.ProductSummary;
 import com.nocknock.domain.knock.entity.Knock;
 import com.nocknock.domain.knock.exception.KnockErrorCode;
+import com.nocknock.domain.knock.service.KnockAdmitService;
 import com.nocknock.domain.knock.service.KnockDetailService;
 import com.nocknock.domain.knock.service.KnockQueryService;
 import com.nocknock.global.config.CorsConfig;
@@ -19,6 +21,7 @@ import com.nocknock.global.exception.GlobalErrorCode;
 import com.nocknock.global.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -39,6 +42,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -65,6 +69,9 @@ class KnockControllerTest {
 
     @MockitoBean
     private KnockDetailService knockDetailService;
+
+    @MockitoBean
+    private KnockAdmitService knockAdmitService;
 
     @Test
     void returnsRequestedReviewForTheAuthenticatedUser() throws Exception {
@@ -163,9 +170,66 @@ class KnockControllerTest {
                 .andExpect(jsonPath("$.message").value("서버 내부 오류가 발생했습니다."));
     }
 
+    @Test
+    void admitsTheAuthenticatedUsersKnockWithoutARequestBody() throws Exception {
+        when(knockAdmitService.admit(USER_ID, 1L))
+                .thenReturn(new KnockAdmitResponse(1L, Knock.Status.ADMITTED));
+
+        assertSuccess(mockMvc.perform(authenticatedAdmit("1").param("userId", "99")))
+                .andExpect(jsonPath("$.data.knockId").value(1))
+                .andExpect(jsonPath("$.data.status").value("ADMITTED"));
+        verify(knockAdmitService).admit(USER_ID, 1L);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-1", "0", "abc", "9223372036854775808"})
+    void rejectsInvalidAdmitIds(String knockId) throws Exception {
+        assertError(mockMvc.perform(authenticatedAdmit(knockId)), 400, "COMMON400");
+        verifyNoInteractions(knockAdmitService);
+    }
+
+    @Test
+    void rejectsAdmittingWithoutAValidBearerToken() throws Exception {
+        String path = PATH + "/1/admit";
+        assertError(mockMvc.perform(post(path)), 401, "COMMON401")
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"));
+        when(authTokenService.getUserIdByToken(TOKEN)).thenThrow(new CustomException(GlobalErrorCode.UNAUTHORIZED));
+        assertError(mockMvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN)),
+                401, "COMMON401");
+        verifyNoInteractions(knockAdmitService);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "KNOCK_NOT_FOUND, 404, KNOCK404, 해당 지원서를 찾을 수 없습니다.",
+            "KNOCK_CONFLICT, 409, KNOCK409, 현재 상태에서는 지원서를 처리할 수 없습니다."
+    })
+    void returnsTheDocumentedAdmitErrors(
+            KnockErrorCode error, int httpStatus, String code, String message
+    ) throws Exception {
+        when(knockAdmitService.admit(USER_ID, 1L)).thenThrow(new CustomException(error));
+
+        assertError(mockMvc.perform(authenticatedAdmit("1")), httpStatus, code)
+                .andExpect(jsonPath("$.message").value(message));
+    }
+
+    @Test
+    void returnsTheCommonErrorForUnexpectedAdmitFailures() throws Exception {
+        when(knockAdmitService.admit(USER_ID, 1L))
+                .thenThrow(new DataAccessResourceFailureException("테스트용 내부 DB 오류"));
+
+        assertError(mockMvc.perform(authenticatedAdmit("1")), 500, "COMMON500")
+                .andExpect(jsonPath("$.message").value("서버 내부 오류가 발생했습니다."));
+    }
+
     private MockHttpServletRequestBuilder authenticatedGet(String path) {
         when(authTokenService.getUserIdByToken(TOKEN)).thenReturn(USER_ID);
         return get(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN);
+    }
+
+    private MockHttpServletRequestBuilder authenticatedAdmit(String knockId) {
+        when(authTokenService.getUserIdByToken(TOKEN)).thenReturn(USER_ID);
+        return post(PATH + "/{knockId}/admit", knockId).header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN);
     }
 
     private ResultActions assertSuccess(ResultActions result) throws Exception {

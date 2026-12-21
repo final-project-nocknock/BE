@@ -2,6 +2,7 @@ package com.nocknock.global.config;
 
 import com.nocknock.domain.auth.service.AuthService;
 import com.nocknock.domain.auth.service.AuthTokenService;
+import com.nocknock.domain.knock.service.KnockAdmitService;
 import com.nocknock.domain.knock.service.KnockDetailService;
 import com.nocknock.domain.knock.service.KnockQueryService;
 import com.nocknock.domain.user.service.UserService;
@@ -40,6 +41,9 @@ class SwaggerProductionTest {
 
     @MockitoBean
     private KnockDetailService knockDetailService;
+
+    @MockitoBean
+    private KnockAdmitService knockAdmitService;
 
     @Test
     void disablesSwaggerUiAndApiDocsEvenForAuthenticatedRequests() throws Exception {

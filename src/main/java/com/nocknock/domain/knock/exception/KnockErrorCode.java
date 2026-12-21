@@ -9,7 +9,8 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum KnockErrorCode implements BaseErrorCode {
 
-    KNOCK_NOT_FOUND("KNOCK404", "해당 지원서를 찾을 수 없습니다.", HttpStatus.NOT_FOUND);
+    KNOCK_NOT_FOUND("KNOCK404", "해당 지원서를 찾을 수 없습니다.", HttpStatus.NOT_FOUND),
+    KNOCK_CONFLICT("KNOCK409", "현재 상태에서는 지원서를 처리할 수 없습니다.", HttpStatus.CONFLICT);
 
     private final String code;
     private final String message;
