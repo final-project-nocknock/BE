@@ -68,13 +68,16 @@ public class SecurityConfig {
             SecurityResponseWriter responseWriter
     ) throws Exception {
         RequestMatcher publicEndpoints = createPublicEndpoints(environment);
+        var paths = PathPatternRequestMatcher.withDefaults();
 
         http
                 .cors(Customizer.withDefaults())
                 .csrf(csrf -> csrf
                         .ignoringRequestMatchers("/api/v1/auth/signup")
-                        .ignoringRequestMatchers(PathPatternRequestMatcher.withDefaults()
-                                .matcher(HttpMethod.POST, "/api/v1/needs/{needId}/reviews")))
+                        .ignoringRequestMatchers(
+                                paths.matcher(HttpMethod.POST, "/api/v1/needs/{needId}/reviews"),
+                                paths.matcher(HttpMethod.POST, "/api/v1/knocks/{knockId}/admit")
+                        ))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize

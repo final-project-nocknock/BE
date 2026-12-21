@@ -4,6 +4,7 @@ import com.nocknock.domain.auth.controller.AuthController;
 import com.nocknock.domain.auth.service.AuthService;
 import com.nocknock.domain.auth.service.AuthTokenService;
 import com.nocknock.domain.knock.controller.KnockController;
+import com.nocknock.domain.knock.service.KnockAdmitService;
 import com.nocknock.domain.knock.service.KnockDetailService;
 import com.nocknock.domain.knock.service.KnockQueryService;
 import com.nocknock.domain.user.controller.UserController;
@@ -58,6 +59,9 @@ class SwaggerDocumentationTest {
     @MockitoBean
     private KnockDetailService knockDetailService;
 
+    @MockitoBean
+    private KnockAdmitService knockAdmitService;
+
     @Test
     void documentsBearerAuthenticationOnlyForProtectedOperation() throws Exception {
         var result = mockMvc.perform(get("/v3/api-docs"))
@@ -107,6 +111,28 @@ class SwaggerDocumentationTest {
         assertEquals("path", knockId.path("in").asString());
         assertTrue(knockId.path("required").asBoolean());
         assertTrue(detail.path("responses").has("404"));
+    }
+
+    @Test
+    void documentsKnockAdmitAsAProtectedPostWithoutARequestBody() throws Exception {
+        var result = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn();
+        JsonNode admit = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("paths").path("/api/v1/knocks/{knockId}/admit").path("post");
+        JsonNode parameter = admit.path("parameters").path(0);
+        JsonNode responses = admit.path("responses");
+
+        assertTrue(admit.path("security").path(0).path("bearerAuth").isArray());
+        assertFalse(admit.has("requestBody"));
+        assertEquals(1, admit.path("parameters").size());
+        assertEquals("knockId", parameter.path("name").asString());
+        assertEquals("path", parameter.path("in").asString());
+        assertTrue(parameter.path("required").asBoolean());
+        assertTrue(responses.has("200"));
+        assertTrue(responses.has("400"));
+        assertTrue(responses.has("401"));
+        assertTrue(responses.has("404"));
+        assertTrue(responses.has("409"));
+        assertTrue(responses.has("500"));
     }
 
     @Configuration(proxyBeanMethods = false)
