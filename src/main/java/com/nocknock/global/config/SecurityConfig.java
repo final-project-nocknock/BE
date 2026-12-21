@@ -73,6 +73,7 @@ public class SecurityConfig {
             SecurityResponseWriter responseWriter
     ) throws Exception {
         RequestMatcher publicEndpoints = createPublicEndpoints(environment);
+        var paths = PathPatternRequestMatcher.withDefaults();
 
         http
                 .cors(Customizer.withDefaults())
@@ -83,18 +84,18 @@ public class SecurityConfig {
                                 "/api/v1/auth/logout"
                         )
                         .ignoringRequestMatchers(
-                                PathPatternRequestMatcher.withDefaults()
-                                        .matcher(
-                                                HttpMethod.POST,
-                                                "/api/v1/needs/{needId}/reviews"
-                                        )
-                        )
-                        .ignoringRequestMatchers(
-                                PathPatternRequestMatcher.withDefaults()
-                                        .matcher(
-                                                HttpMethod.PATCH,
-                                                "/api/v1/users/me/onboarding"
-                                        )
+                                paths.matcher(
+                                        HttpMethod.POST,
+                                        "/api/v1/needs/{needId}/reviews"
+                                ),
+                                paths.matcher(
+                                        HttpMethod.POST,
+                                        "/api/v1/knocks/{knockId}/admit"
+                                ),
+                                paths.matcher(
+                                        HttpMethod.PATCH,
+                                        "/api/v1/users/me/onboarding"
+                                )
                         ))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
