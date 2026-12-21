@@ -77,7 +77,28 @@ class SwaggerDocumentationTest {
                         || login.path("security").isEmpty()
         );
         assertTrue(document.path("security").isMissingNode() || document.path("security").isEmpty());
+
+        JsonNode logout = document.path("paths")
+                .path("/api/v1/auth/logout")
+                .path("post");
+
+        assertEquals("로그아웃", logout.path("summary").asString());
+
+        assertTrue(
+                logout.path("security")
+                        .path(0)
+                        .path("bearerAuth")
+                        .isArray()
+        );
+
+        JsonNode logoutParameters = logout.path("parameters");
+
+        assertTrue(
+                logoutParameters.isMissingNode()
+                        || logoutParameters.isEmpty()
+        );
     }
+
 
     @Test
     void allowsSwaggerUiAndConfigurationWithoutAuthenticationInDev() throws Exception {

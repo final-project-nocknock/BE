@@ -5,6 +5,12 @@ import com.nocknock.domain.auth.dto.response.AuthResponse;
 import com.nocknock.domain.auth.service.AuthService;
 import com.nocknock.domain.auth.dto.request.LoginUserRequest;
 import com.nocknock.global.common.BaseResponse;
+import com.nocknock.domain.auth.service.AuthTokenService;
+import com.nocknock.global.config.SwaggerConfig;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import org.springframework.http.HttpHeaders;
+import org.springframework.web.bind.annotation.RequestHeader;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -21,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final AuthTokenService authTokenService;
 
     @Operation(
             summary = "회원가입",
@@ -43,5 +50,25 @@ public class AuthController {
             @Valid @RequestBody LoginUserRequest request
     ) {
         return BaseResponse.success(authService.createLogin(request));
+    }
+
+    @Operation(
+            summary = "로그아웃",
+            description = "요청에 사용한 토큰만 폐기합니다. 다른 토큰은 유지합니다. "
+                    + "토큰 누락·오류·만료·폐기는 COMMON401을 반환합니다."
+    )
+    @SecurityRequirement(name = SwaggerConfig.BEARER_AUTH)
+    @PostMapping("/logout")
+    public BaseResponse<Void> updateAuthTokenRevocation(
+            @Parameter(hidden = true)
+            @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization
+    ) {
+        String accessToken = authorization
+                .substring(authorization.indexOf(' ') + 1)
+                .stripLeading();
+
+        authTokenService.updateAuthTokenRevocation(accessToken);
+
+        return BaseResponse.success(null);
     }
 }
