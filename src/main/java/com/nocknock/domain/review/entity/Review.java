@@ -54,9 +54,11 @@ public class Review extends BaseTimeEntity {
     @Column(name = "rejection_counts")
     private Map<String, Integer> rejectionCounts;
 
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     @Column(name = "started_at", nullable = false)
     private LocalDateTime startedAt;
 
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
@@ -86,6 +88,15 @@ public class Review extends BaseTimeEntity {
         this.rejectionCounts = Map.copyOf(rejectionCounts);
         this.completedAt = completedAt;
         this.status = Status.COMPLETED;
+    }
+
+    public void fail(String errorMessage, LocalDateTime completedAt) {
+        if (status != Status.PROCESSING) {
+            throw new IllegalStateException("진행 중인 심사만 실패 처리할 수 있습니다.");
+        }
+        this.errorMessage = errorMessage;
+        this.completedAt = completedAt;
+        this.status = Status.FAILED;
     }
 
     public enum Status {
