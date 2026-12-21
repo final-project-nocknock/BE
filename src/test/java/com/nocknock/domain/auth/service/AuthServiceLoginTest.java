@@ -10,7 +10,7 @@ import com.nocknock.global.exception.CustomException;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
-
+import org.junit.jupiter.api.BeforeEach;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Optional;
@@ -23,9 +23,24 @@ class AuthServiceLoginTest {
     private final UserRepository userRepository = mock(UserRepository.class);
     private final PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
     private final AuthTokenService authTokenService = mock(AuthTokenService.class);
-    private final AuthService service = new AuthService(
-            userRepository, passwordEncoder, authTokenService
-    );
+    private static final String DUMMY_PASSWORD_HASH =
+            "test-dummy-password-hash";
+
+    private AuthService service;
+
+    @BeforeEach
+    void setUp() {
+        when(passwordEncoder.encode(anyString()))
+                .thenReturn(DUMMY_PASSWORD_HASH);
+
+        service = new AuthService(
+                userRepository,
+                passwordEncoder,
+                authTokenService
+        );
+
+        clearInvocations(passwordEncoder);
+    }
 
     @Test
     void returnsTokenAndExistingUserAfterPasswordVerification() {
@@ -58,15 +73,7 @@ class AuthServiceLoginTest {
         verifyNoMoreInteractions(userRepository);
     }
 
-    @Test
-    void rejectsUnknownEmailWithoutIssuingToken() {
-        when(userRepository.findByEmail("user@example.com"))
-                .thenReturn(Optional.empty());
 
-        assertInvalidCredentials();
-
-        verifyNoInteractions(passwordEncoder, authTokenService);
-    }
 
     @Test
     void rejectsWrongPasswordWithoutIssuingToken() {
@@ -82,26 +89,49 @@ class AuthServiceLoginTest {
     }
 
     @Test
+    void rejectsUnknownEmailWithoutIssuingToken() {
+        when(userRepository.findByEmail("user@example.com"))
+                .thenReturn(Optional.empty());
+        when(passwordEncoder.matches("Example123!", DUMMY_PASSWORD_HASH))
+                .thenReturn(false);
+
+        assertInvalidCredentials();
+
+        verify(passwordEncoder).matches("Example123!", DUMMY_PASSWORD_HASH);
+        verifyNoMoreInteractions(passwordEncoder);
+        verifyNoInteractions(authTokenService);
+    }
+
+    @Test
     void rejectsUserWithoutPasswordWithoutIssuingToken() {
         User user = User.createMember("user@example.com", null);
         when(userRepository.findByEmail("user@example.com"))
                 .thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("Example123!", DUMMY_PASSWORD_HASH))
+                .thenReturn(false);
 
         assertInvalidCredentials();
 
-        verifyNoInteractions(passwordEncoder, authTokenService);
+        verify(passwordEncoder).matches("Example123!", DUMMY_PASSWORD_HASH);
+        verifyNoMoreInteractions(passwordEncoder);
+        verifyNoInteractions(authTokenService);
     }
 
     @Test
     void rejectsGuestWithoutIssuingToken() {
         User user = createUser();
         ReflectionTestUtils.setField(user, "userType", UserType.GUEST);
+
         when(userRepository.findByEmail("user@example.com"))
                 .thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("Example123!", DUMMY_PASSWORD_HASH))
+                .thenReturn(false);
 
         assertInvalidCredentials();
 
-        verifyNoInteractions(passwordEncoder, authTokenService);
+        verify(passwordEncoder).matches("Example123!", DUMMY_PASSWORD_HASH);
+        verifyNoMoreInteractions(passwordEncoder);
+        verifyNoInteractions(authTokenService);
     }
 
     @Test
