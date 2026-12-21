@@ -48,6 +48,7 @@ public class User extends BaseTimeEntity {
     @Column(name = "password_hash", length = 255)
     private String passwordHash;
 
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     @Column(name = "onboarding_completed_at")
     private LocalDateTime onboardingCompletedAt;
 
