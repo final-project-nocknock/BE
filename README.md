@@ -98,6 +98,14 @@ SHOW CREATE TABLE auth_tokens;
 
 기존 데이터가 있는 DB를 초기화하거나 팀원이 적용한 구조를 변경할 때는 별도 변경 SQL과 적용 순서를 관리한다.
 
+## 기존 품목 데이터와 배포 준비 확인
+
+- 애플리케이션은 시작 시 전체 품목을 JPA로 읽고 추천 칩을 검증한다. JSON 매핑 오류나 잘못된 칩이 있으면 시작을 실패시키며 준비 완료 상태로 전환하지 않는다.
+- 빈 품목 목록과 빈 추천 칩 배열은 허용한다. 칩 원소는 null일 수 없고, type은 MUST_HAVE/AVOID, order는 1 이상, content는 공백이 아닌 문자열이어야 한다.
+- 시드와 문구가 다르더라도 위 형식을 충족하면 허용한다. 시드 불일치 검사는 별도이며 자동으로 덮어쓰지 않는다.
+- 배포는 프로세스 실행이나 포트 연결만으로 성공 처리하지 않는다. ApplicationRunner 검증 완료 후의 ApplicationReadyEvent 또는 이에 연동한 readiness 확인 후 트래픽을 전환해야 한다. 검증 실패 시 기존 인스턴스를 유지하고 데이터와 연결 관계를 확인한다.
+- 시작 검증은 기동 시점의 데이터에 적용한다. 실행 중 DB를 직접 수정할 때도 위 계약을 지켜야 한다. 기존 데이터의 자동 삭제·수정이나 오류 품목의 조용한 누락은 하지 않는다.
+
 ## 품목 초기 데이터
 
 `04_categories_seed.sql`은 현재 품목 API 명세와 NOCK NOCK 기획 데이터를 기준으로 한다.
@@ -491,9 +499,10 @@ bash gradlew test --tests '*UserOnboardingIntegrationTest'
 ### 품목 서비스·컨트롤러 테스트
 
 ```bash
-bash gradlew test --tests '*CategoryServiceTest' --tests '*CategoryControllerTest'
+bash gradlew test --tests '*CategoryServiceTest' --tests '*CategoryControllerTest' --tests '*CategoryDataValidatorTest'
 ```
 
+- 시작 검증: 빈 DB·빈 칩·정상 칩 허용, null 원소·잘못된 필드·JSON 매핑 실패 시 기동 차단
 - 서비스: 빈 목록, 칩 종류·순서 정렬, 원래 칩 목록 유지, 추천 칩이 없는 품목 포함
 - 컨트롤러: 응답 구조, 내부 필드 제외, 빈 배열, 인증 실패, 내부 오류의 공통 응답 처리
 

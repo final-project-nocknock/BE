@@ -4,6 +4,7 @@ import com.nocknock.domain.auth.repository.AuthTokenRepository;
 import com.nocknock.domain.category.entity.Category;
 import com.nocknock.domain.category.entity.Category.RecommendedChip;
 import com.nocknock.domain.category.repository.CategoryRepository;
+import com.nocknock.domain.category.service.CategoryDataValidator;
 import com.nocknock.domain.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,7 @@ import static com.nocknock.domain.category.entity.Category.ChipType.MUST_HAVE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -87,6 +89,9 @@ class CategoryIntegrationTest {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private CategoryDataValidator categoryDataValidator;
+
     @BeforeEach
     void clearContainerDatabase() {
         jdbcTemplate.update("DELETE FROM products");
@@ -134,6 +139,27 @@ class CategoryIntegrationTest {
                 .andExpect(jsonPath("$.data.categories[0].classification_keywords").doesNotExist())
                 .andExpect(jsonPath("$.data.categories[0].createdAt").doesNotExist())
                 .andExpect(jsonPath("$.data.categories[0].updatedAt").doesNotExist());
+    }
+
+    @Test
+    void rejectsLegacyNullChipDuringStartupValidation() {
+        jdbcTemplate.update("""
+                INSERT INTO categories (name, recommended_chips, classification_keywords)
+                VALUES ('기존 오류 품목', '[null]', '[]')
+                """);
+
+        assertThrows(IllegalStateException.class, () -> categoryDataValidator.run(null));
+    }
+
+    @Test
+    void rejectsUnmappableLegacyJsonDuringStartupValidation() {
+        jdbcTemplate.update("""
+                INSERT INTO categories (name, recommended_chips, classification_keywords)
+                VALUES ('기존 오류 품목',
+                        '[{"type":"UNKNOWN","order":1,"content":"문구"}]', '[]')
+                """);
+
+        assertThrows(RuntimeException.class, () -> categoryDataValidator.run(null));
     }
 
     @Test
