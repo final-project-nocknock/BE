@@ -10,6 +10,8 @@ import com.nocknock.domain.knock.service.KnockQueryService;
 import com.nocknock.domain.user.controller.UserController;
 import com.nocknock.domain.user.service.UserService;
 import com.nocknock.global.exception.GlobalExceptionHandler;
+import com.nocknock.domain.category.service.CategoryService;
+import com.nocknock.domain.category.controller.CategoryController;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -61,6 +63,9 @@ class SwaggerDocumentationTest {
 
     @MockitoBean
     private KnockAdmitService knockAdmitService;
+
+    @MockitoBean
+    private CategoryService categoryService;
 
     @Test
     void documentsBearerAuthenticationOnlyForProtectedOperation() throws Exception {
@@ -188,6 +193,38 @@ class SwaggerDocumentationTest {
         assertTrue(responses.has("500"));
     }
 
+    @Test
+    void documentsCategoryListWithBearerAuthentication() throws Exception {
+        var result = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode operation = objectMapper
+                .readTree(result.getResponse().getContentAsString())
+                .path("paths")
+                .path("/api/v1/categories")
+                .path("get");
+
+        assertEquals("품목 목록 조회", operation.path("summary").asString());
+
+        assertTrue(
+                operation.path("security")
+                        .path(0)
+                        .path("bearerAuth")
+                        .isArray()
+        );
+
+        assertTrue(
+                operation.path("parameters").isMissingNode()
+                        || operation.path("parameters").isEmpty()
+        );
+
+        assertFalse(operation.has("requestBody"));
+        assertTrue(operation.path("responses").has("200"));
+        assertTrue(operation.path("responses").has("401"));
+        assertTrue(operation.path("responses").has("500"));
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration(exclude = {
             DataSourceAutoConfiguration.class,
@@ -196,7 +233,7 @@ class SwaggerDocumentationTest {
     })
     @Import({
             SwaggerConfig.class, SecurityConfig.class, CorsConfig.class,
-            AuthController.class, UserController.class, KnockController.class, GlobalExceptionHandler.class
+            AuthController.class, UserController.class, KnockController.class, CategoryController.class, GlobalExceptionHandler.class
     })
     static class TestApplication {
     }
