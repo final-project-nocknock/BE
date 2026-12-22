@@ -6,6 +6,7 @@ import com.nocknock.domain.knock.service.KnockAdmitService;
 import com.nocknock.domain.knock.service.KnockDetailService;
 import com.nocknock.domain.knock.service.KnockQueryService;
 import com.nocknock.domain.user.service.UserService;
+import com.nocknock.domain.category.service.CategoryService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -44,6 +45,10 @@ class SwaggerProductionTest {
 
     @MockitoBean
     private KnockAdmitService knockAdmitService;
+
+    @MockitoBean
+    private CategoryService categoryService;
+
 
     @Test
     void disablesSwaggerUiAndApiDocsEvenForAuthenticatedRequests() throws Exception {
