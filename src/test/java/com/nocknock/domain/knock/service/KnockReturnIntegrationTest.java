@@ -1,0 +1,184 @@
+package com.nocknock.domain.knock.service;
+
+import com.nocknock.domain.knock.exception.KnockErrorCode;
+import com.nocknock.global.exception.CustomException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.when;
+
+@Testcontainers
+@ActiveProfiles("test")
+@SpringBootTest(properties = {
+        "spring.sql.init.mode=always",
+        "spring.sql.init.schema-locations=classpath:db/01_erdcloud_import.sql,"
+                + "classpath:db/02_mysql_constraints.sql,classpath:db/03_auth_tokens.sql",
+        "spring.jpa.hibernate.ddl-auto=validate"
+})
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class KnockReturnIntegrationTest {
+
+    private static final long USER_ID = 7L;
+    private static final long KNOCK_ID = 101L;
+    private static final Instant NOW = Instant.parse("2026-12-22T03:15:30.123456Z");
+
+    @Container
+    private static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4");
+
+    @DynamicPropertySource
+    static void configureDataSource(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
+        registry.add("spring.datasource.username", MYSQL::getUsername);
+        registry.add("spring.datasource.password", MYSQL::getPassword);
+        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
+    }
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private KnockReturnService service;
+
+    @MockitoBean
+    private Clock clock;
+
+    @BeforeEach
+    void prepareOpenedKnock() {
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.instant()).thenReturn(NOW);
+
+        jdbc.update("DELETE FROM return_feedbacks");
+        jdbc.update("DELETE FROM knocks");
+        jdbc.update("DELETE FROM reviews");
+        jdbc.update("DELETE FROM needs");
+        jdbc.update("DELETE FROM products");
+        jdbc.update("DELETE FROM advertisers");
+        jdbc.update("DELETE FROM categories");
+        jdbc.update("DELETE FROM users");
+
+        jdbc.update("INSERT INTO users (id) VALUES (7), (8)");
+        jdbc.update("INSERT INTO categories (id, name, recommended_chips, classification_keywords)"
+                + " VALUES (1, 'Coats', '[]', '[]')");
+        jdbc.update("INSERT INTO advertisers (id, name) VALUES (1, 'Test advertiser')");
+        jdbc.update("""
+                INSERT INTO products (id, category_id, advertiser_id, name, price, summary, features, description)
+                VALUES (1, 1, 1, 'Coat', 198000, '', '[]', '')
+                """);
+        jdbc.update("INSERT INTO needs (id, user_id, category_id, content, status) VALUES (1, 7, 1, 'Coat', 'OPEN')");
+        jdbc.update("""
+                INSERT INTO reviews (id, need_id, status, criteria_snapshot, started_at, completed_at,
+                                     applicant_count, passed_count, knock_count)
+                VALUES (11, 1, 'COMPLETED', '{}', '2026-12-22 03:00:00', '2026-12-22 03:00:10', 1, 1, 1)
+                """);
+        jdbc.update("""
+                INSERT INTO knocks (id, review_id, need_id, user_id, product_id, status, checks,
+                                    fit_score, recommendation_reason, sort_order, opened_at)
+                VALUES (101, 11, 1, 7, 1, 'OPENED', '[]', 90, '', 1, '2026-12-22 03:01:00')
+                """);
+    }
+
+    @Test
+    void returnsAnOwnedOpenedKnockAndStoresFeedbackOnlyOnce() {
+        jdbc.update("UPDATE products SET price = 189000 WHERE id = 1");
+        service.returnKnock(USER_ID, KNOCK_ID, List.of("PRICE"), List.of(15L), "Test memo");
+
+        when(clock.instant()).thenReturn(NOW.plusSeconds(30));
+        assertEquals(KnockErrorCode.KNOCK_CONFLICT,
+                assertThrows(CustomException.class, () -> returnKnock(USER_ID)).getErrorCode());
+
+        assertEquals("RETURNED", status());
+        assertEquals(LocalDateTime.ofInstant(NOW, ZoneOffset.UTC), decidedAt());
+        assertEquals(1, feedbackCount());
+        jdbc.queryForObject("""
+                SELECT reasons, incorrect_criterion_ids, returned_price, memo
+                FROM return_feedbacks WHERE knock_id = ?
+                """, (row, rowNumber) -> {
+            assertEquals("[\"PRICE\"]", row.getString("reasons"));
+            assertEquals("[15]", row.getString("incorrect_criterion_ids"));
+            assertEquals(189000, row.getInt("returned_price"));
+            assertEquals("Test memo", row.getString("memo"));
+            return row.getInt("returned_price");
+        }, KNOCK_ID);
+    }
+
+    @Test
+    void rejectsAnotherUsersKnock() {
+        assertEquals(KnockErrorCode.KNOCK_NOT_FOUND,
+                assertThrows(CustomException.class, () -> returnKnock(8L)).getErrorCode());
+        assertUnchanged("OPENED");
+    }
+
+    @Test
+    void rejectsAnUnopenedKnock() {
+        jdbc.update("UPDATE knocks SET status = 'WAITING', opened_at = NULL WHERE id = ?", KNOCK_ID);
+        assertEquals(KnockErrorCode.KNOCK_CONFLICT,
+                assertThrows(CustomException.class, () -> returnKnock(USER_ID)).getErrorCode());
+        assertUnchanged("WAITING");
+    }
+
+    @Test
+    void rejectsAKnockUnderAClosedNeed() {
+        jdbc.update("UPDATE needs SET status = 'CLOSED', closed_at = '2026-12-22 03:10:00' WHERE id = 1");
+        assertEquals(KnockErrorCode.KNOCK_CONFLICT,
+                assertThrows(CustomException.class, () -> returnKnock(USER_ID)).getErrorCode());
+        assertUnchanged("OPENED");
+    }
+
+    @Test
+    void rollsBackFeedbackWhenSavingTheKnockDecisionFails() {
+        jdbc.execute("""
+                CREATE TRIGGER reject_knock_update BEFORE UPDATE ON knocks FOR EACH ROW
+                SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Test knock update failure'
+                """);
+        try {
+            assertThrows(DataIntegrityViolationException.class, () -> returnKnock(USER_ID));
+            assertUnchanged("OPENED");
+        } finally {
+            jdbc.execute("DROP TRIGGER reject_knock_update");
+        }
+    }
+
+    private void returnKnock(long userId) {
+        service.returnKnock(userId, KNOCK_ID, List.of("PRICE"), List.of(), null);
+    }
+
+    private void assertUnchanged(String expectedStatus) {
+        assertEquals(expectedStatus, status());
+        assertNull(decidedAt());
+        assertEquals(0, feedbackCount());
+    }
+
+    private String status() {
+        return jdbc.queryForObject("SELECT status FROM knocks WHERE id = ?", String.class, KNOCK_ID);
+    }
+
+    private LocalDateTime decidedAt() {
+        return jdbc.queryForObject("SELECT decided_at FROM knocks WHERE id = ?",
+                (row, rowNumber) -> row.getObject("decided_at", LocalDateTime.class), KNOCK_ID);
+    }
+
+    private int feedbackCount() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM return_feedbacks WHERE knock_id = ?", Integer.class, KNOCK_ID);
+    }
+}
