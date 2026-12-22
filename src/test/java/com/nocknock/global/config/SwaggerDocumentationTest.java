@@ -77,7 +77,30 @@ class SwaggerDocumentationTest {
         assertTrue(me.path("security").path(0).path("bearerAuth").isArray());
         JsonNode parameters = me.path("parameters");
         assertTrue(parameters.isMissingNode() || parameters.isEmpty());
+        JsonNode onboarding = document.path("paths")
+                .path("/api/v1/users/me/onboarding")
+                .path("patch");
 
+        assertEquals(
+                "온보딩 완료",
+                onboarding.path("summary").asString()
+        );
+
+        assertTrue(
+                onboarding.path("security")
+                        .path(0)
+                        .path("bearerAuth")
+                        .isArray()
+        );
+
+        JsonNode onboardingParameters = onboarding.path("parameters");
+
+        assertTrue(
+                onboardingParameters.isMissingNode()
+                        || onboardingParameters.isEmpty()
+        );
+
+        assertTrue(onboarding.path("requestBody").isMissingNode());
         JsonNode signupSecurity = document.path("paths").path("/api/v1/auth/signup")
                 .path("post").path("security");
         assertTrue(signupSecurity.isMissingNode() || signupSecurity.isEmpty());

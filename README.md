@@ -121,9 +121,9 @@ DB 제약과 별개로 다음 항목을 구현한다.
 | 로그인 | POST | `/api/v1/auth/login` | 불필요 |
 | 로그아웃 | POST | `/api/v1/auth/logout` | 필요 |
 | 내 정보 조회 | GET | `/api/v1/users/me` | 필요 |
+| 온보딩 완료 | PATCH | `/api/v1/users/me/onboarding` | 필요 |
 
-- 회원가입, 로그인, 토큰 발급·저장, Bearer 인증, 로그아웃 및 내 정보 조회를 구현했다.
-- 온보딩 완료 API는 후속 작업이다.
+- 회원가입, 로그인, 토큰 발급·저장, Bearer 인증, 로그아웃, 내 정보 조회 및 온보딩 완료 API를 구현했다.
 - 비밀번호는 PBKDF2 해시로, 인증 토큰은 SHA-256 해시로 저장한다.
 - 원문 비밀번호와 토큰은 로그, Git 저장소, 이슈 및 PR 본문에 남기지 않는다.
 
@@ -291,6 +291,54 @@ Authorization: Bearer {accessToken}
 
 이미 폐기된 토큰으로 다시 로그아웃하면 `401 / COMMON401`을 반환한다.
 
+## 온보딩 완료
+
+기능명세의 U-2 온보딩 완료 기록을 처리한다.
+
+```http
+PATCH /api/v1/users/me/onboarding
+Authorization: Bearer {accessToken}
+```
+
+요청 본문은 필요하지 않다.
+
+- 인증된 사용자 본인의 온보딩 완료 시각을 기록한다.
+- 사용자 ID와 완료 시각은 요청값으로 받지 않는다.
+- 서버 Clock을 사용해 UTC 기준 시각을 계산한다.
+- 기존 `users.onboarding_completed_at` 컬럼에 마이크로초 단위로 저장한다.
+- 최초 완료 시각을 기록하고 반복 호출 시 기존 시각을 유지한다.
+- 같은 사용자의 동시 완료 요청은 트랜잭션과 사용자 행 잠금으로 순서대로 처리한다.
+- 완료 응답에는 기존 UserResponse를 사용한다.
+- 온보딩 화면 표시 여부와 홈 이동은 프론트엔드에서 처리한다.
+
+| 상황 | HTTP 상태 | 응답 코드 |
+| --- | --- | --- |
+| 최초 완료 | `200` | `COMMON200` |
+| 반복 완료 요청 | `200` | `COMMON200` |
+| 토큰 누락·형식 오류·미등록·만료·폐기 등 인증 실패 | `401` | `COMMON401` |
+| 예상하지 못한 서버 오류 | `500` | `COMMON500` |
+
+성공 응답 예시:
+
+```json
+{
+  "success": true,
+  "code": "COMMON200",
+  "message": "요청이 성공적으로 처리되었습니다.",
+  "data": {
+    "userId": 1,
+    "email": "user@example.com",
+    "onboardingCompleted": true,
+    "onboardingCompletedAt": "2026-12-21T03:01:00.123456Z",
+    "createdAt": "2026-12-21T03:00:00.123456Z"
+  }
+}
+```
+
+완료 후 내 정보 조회에서도 `onboardingCompleted: true`와 같은 완료 시각을 반환한다.
+
+`onboarding_completed_at`은 `@JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)`으로 매핑한다. 계산한 UTC LocalDateTime을 DATETIME(6)에 그대로 저장하고, JDBC 직접 조회로 실제 저장 값까지 검증한다.
+
 ## Swagger에서 사용하기
 
 기존 DB 환경 변수를 설정하고 `dev` 프로필로 애플리케이션을 실행한다.
@@ -309,6 +357,15 @@ http://localhost:8080/swagger-ui/index.html
 4. Swagger의 `Authorize` 버튼을 누른다.
 5. 토큰 값만 입력한다. `Bearer ` 접두사는 Swagger가 자동으로 붙인다.
 6. `GET /api/v1/users/me`를 호출해 본인 정보가 반환되는지 확인한다.
+
+### 온보딩 완료 확인
+
+1. 온보딩 미완료 계정의 토큰을 Authorize에 입력한다.
+2. 내 정보 조회에서 `onboardingCompleted: false`인지 확인한다.
+3. 요청 본문 없이 `PATCH /api/v1/users/me/onboarding`을 호출한다.
+4. `onboardingCompleted: true`와 서버의 UTC 완료 시각이 반환되는지 확인한다.
+5. 내 정보 조회에서도 같은 완료 상태와 시각이 반환되는지 확인한다.
+6. 완료 API를 다시 호출해 최초 완료 시각이 유지되는지 확인한다.
 
 ### 로그아웃 및 다른 토큰 유지 확인
 
@@ -335,6 +392,7 @@ Swagger의 Authorize 창에 있는 `Logout` 버튼은 Swagger에 저장한 인�
 | `AuthSignupIntegrationTest` | `nocknock_test` |
 | `AuthTokenAuthenticationIntegrationTest` | `nocknock_token_test` |
 | `AuthLoginLogoutIntegrationTest` | `nocknock_login_logout_test` |
+| `UserOnboardingIntegrationTest` | `nocknock_onboarding_test` |
 
 프로젝트 루트의 SQL 세 개를 테스트 DB에 자동 적용한 뒤 JPA 매핑을 검증한다.
 
@@ -386,7 +444,33 @@ bash gradlew test --tests '*AuthLoginLogoutIntegrationTest'
 - 만료 시각에 도달한 토큰의 로그아웃 차단
 - Authorization 헤더 없이 쿼리로만 토큰을 전달한 로그아웃 차단
 
-토큰 인증 및 로그인·로그아웃 통합 테스트는 시간 경계를 검증하기 위해 Clock만 제어한다. 인증 필터·서비스·Repository·비밀번호 검증·토큰 생성과 해시 변환은 실제 구현을 사용한다.
+### 온보딩 통합 테스트
+
+```bash
+bash gradlew test --tests '*UserOnboardingIntegrationTest'
+```
+
+다음 항목을 검증한다.
+
+- 회원가입 시 발급한 토큰으로 온보딩 완료 API를 호출한다.
+- 완료 시각이 MySQL에 저장되고 별도 요청의 내 정보 조회에서 같은 값을 반환한다.
+- JDBC 직접 조회에서도 UTC·마이크로초 기준의 실제 DB 값이 일치한다.
+- 반복 호출 시 최초 완료 시각과 기존 수정 시각을 유지한다.
+- 요청에 다른 사용자 ID나 완료 시각을 전달해도 인증된 사용자 본인만 처리한다.
+- 토큰 누락·잘못된 형식·미등록·만료·폐기·쿼리 전달의 6가지 인증 실패 상황에서 사용자 상태가 변경되지 않는다.
+- 서로 다른 서버 시각을 사용하는 동시 요청이 모두 최초 완료 시각을 반환한다.
+- 별도 DB 연결로 MySQL의 실제 사용자 행 잠금을 확인한다.
+- 완료 응답에 비밀번호·비밀번호 해시·토큰 정보가 포함되지 않는다.
+
+통합 테스트는 Clock만 제어하고 실제 인증 필터·서비스·Repository와 MySQL을 사용한다.
+
+테스트 클래스에는 전체 요청을 감싸는 `@Transactional`을 적용하지 않는다. API 요청의 트랜잭션 종료 후 DB를 새로 조회해 저장 결과를 확인한다.
+
+동시 요청 테스트는 래치로 요청 순서를 제어하고 제한 시간을 설정한다. 테스트 종료 시 작업 스레드와 DB 연결을 정리한다.
+
+통합 테스트의 요청·응답 자동 출력은 비활성화해 원문 토큰이 출력되지 않도록 한다.
+
+토큰 인증·로그인·로그아웃·온보딩 통합 테스트는 Clock만 제어한다. 인증 필터·서비스·Repository·비밀번호 검증·토큰 생성과 해시 변환은 실제 구현을 사용한다.
 
 테스트 클래스에는 전체 요청을 감싸는 `@Transactional`을 적용하지 않는다. API 요청의 트랜잭션 종료 후 DB를 다시 조회해 저장 결과를 확인한다.
 

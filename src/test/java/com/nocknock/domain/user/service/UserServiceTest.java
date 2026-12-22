@@ -20,11 +20,19 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import java.time.Clock;
+import java.time.ZoneOffset;
 
 class UserServiceTest {
 
     private final UserRepository repository = mock(UserRepository.class);
-    private final UserService service = new UserService(repository);
+    private final UserService service = new UserService(
+            repository,
+            Clock.fixed(
+                    Instant.parse("2026-12-21T03:00:00Z"),
+                    ZoneOffset.UTC
+            )
+    );
 
     @Test
     void returnsCurrentUserWithIncompleteOnboarding() {

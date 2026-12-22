@@ -15,6 +15,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import java.util.Objects;
 
 import java.time.LocalDateTime;
 
@@ -47,6 +48,7 @@ public class User extends BaseTimeEntity {
     @Column(name = "password_hash", length = 255)
     private String passwordHash;
 
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     @Column(name = "onboarding_completed_at")
     private LocalDateTime onboardingCompletedAt;
 
@@ -58,5 +60,13 @@ public class User extends BaseTimeEntity {
 
     public static User createMember(String email, String passwordHash) {
         return new User(email, passwordHash);
+    }
+
+    public void updateOnboardingCompletion(LocalDateTime completedAt) {
+        Objects.requireNonNull(completedAt, "온보딩 완료 시각은 필수입니다.");
+
+        if (onboardingCompletedAt == null) {
+            onboardingCompletedAt = completedAt;
+        }
     }
 }

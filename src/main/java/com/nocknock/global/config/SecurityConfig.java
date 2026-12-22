@@ -84,8 +84,18 @@ public class SecurityConfig {
                                 "/api/v1/auth/logout"
                         )
                         .ignoringRequestMatchers(
-                                paths.matcher(HttpMethod.POST, "/api/v1/needs/{needId}/reviews"),
-                                paths.matcher(HttpMethod.POST, "/api/v1/knocks/{knockId}/admit")
+                                paths.matcher(
+                                        HttpMethod.POST,
+                                        "/api/v1/needs/{needId}/reviews"
+                                ),
+                                paths.matcher(
+                                        HttpMethod.POST,
+                                        "/api/v1/knocks/{knockId}/admit"
+                                ),
+                                paths.matcher(
+                                        HttpMethod.PATCH,
+                                        "/api/v1/users/me/onboarding"
+                                )
                         ))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
