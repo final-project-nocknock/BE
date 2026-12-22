@@ -1,119 +1,213 @@
-# DB 초기 설정
+# NOCK NOCK 백엔드
 
-로컬 개발용 DB를 구성할 때 사용하는 SQL이다. 각자 빈 MySQL DB에 아래 순서대로 한 번 적용한다.
+로컬 DB 초기 설정과 인증·온보딩·품목 조회 API의 사용 및 검증 안내다.
 
-- DB: MySQL 8.0.16 이상
+## 개발 환경
+
+- Java 21
+- Spring Boot 4.2.0
+- 프로젝트에 포함된 Gradle Wrapper 사용
+- 통합 테스트 DB: MySQL 8.4
+- 통합 테스트 실행에는 Docker 호환 엔진이 필요하다.
+- 스키마 SQL의 CHECK 제약조건에는 MySQL 8.0.16 이상이 필요하다. 실제 품목 통합 검증은 MySQL 8.4를 사용한다.
 - ERD: [NOCK NOCK ERD](https://www.erdcloud.com/d/YFPFj4pSgb52EnqyM)
-- 테이블 12개, FK 17개
-- 초기 데이터는 포함하지 않음
 
-## 파일 구성
+## SQL 파일 구성
 
-| 파일 | 내용 |
-| --- | --- |
-| `01_erdcloud_import.sql` | 테이블, PK, FK, 기본 UNIQUE 생성 |
-| `02_mysql_constraints.sql` | 추가 CHECK, 진행 중 필요 중복 방지, 조회 인덱스 생성 |
-| `03_auth_tokens.sql` | 인증 토큰 해시, 사용자 연결, 만료·폐기 시각 저장 테이블 생성 |
+| 파일 | 내용 | 적용 시점 |
+| --- | --- | --- |
+| `01_erdcloud_import.sql` | 기본 테이블, PK, FK, UNIQUE 생성 | 빈 개발 DB에 한 번 |
+| `02_mysql_constraints.sql` | CHECK, 진행 중 필요 중복 방지, 조회 인덱스 생성 | 01 적용 후 한 번 |
+| `03_auth_tokens.sql` | 인증 토큰 해시·사용자 연결·만료 및 폐기 시각 저장 테이블 생성 | 02 적용 후 한 번 |
+| `04_categories_seed.sql` | 품목 4개, 추천 칩 22개, 판별 키워드 15개 입력 | 스키마 적용 후 별도 실행 |
 
-01 파일은 ERDCloud 가져오기에도 사용할 수 있다. 빈 DB에는 01 → 02 → 03 순서로 적용한다. 기존 01·02 적용을 완료한 개발 DB에는 03만 추가 적용한다.
+- 01 → 02 → 03 적용 후 테이블은 12개, FK는 17개다.
+- 01은 ERDCloud 가져오기에도 사용할 수 있다.
+- 01~03은 구조 생성용이며 초기 데이터는 포함하지 않는다.
+- 04는 기존 `categories`에 데이터만 넣으며 영구 테이블을 추가하지 않는다.
+- 프로젝트 루트의 SQL 파일은 일반 애플리케이션 실행 시 자동 실행되지 않는다.
 
-## 적용 순서
+## 로컬 DB 초기 설정
 
-### MySQL Workbench
+아래 작업은 로컬 개발 DB를 대상으로 한다. 이미 적용한 구조 생성 SQL을 같은 DB에 다시 실행하지 않는다.
 
-1. 로컬 MySQL에 접속한다.
-2. 빈 개발용 스키마(DB)를 만든다. 이름은 애플리케이션 접속 설정과 맞춘다.
-3. 왼쪽 SCHEMAS에서 사용할 스키마를 더블클릭해 기본 스키마로 선택한다.
-4. `01_erdcloud_import.sql`을 열어 파일 전체를 실행한다.
-5. 오류가 없는지 확인한 뒤 `02_mysql_constraints.sql`도 같은 스키마에서 전체 실행한다.
-6. 오류가 없는지 확인한 뒤 `03_auth_tokens.sql`을 같은 스키마에서 전체 실행한다.
-7. 아래 확인 쿼리로 결과를 확인한다.
+### DB 생성
 
-세 SQL 파일에는 DB 생성이나 선택 명령이 없으므로 실행 전에 대상 스키마를 선택해야 한다.
-
-### 터미널
-
-백엔드 프로젝트 최상위에서 실행한다. 아래 `DB계정`, `DB이름`은 각자 로컬 설정으로 바꾼다.
-
-```bash
-mysql --default-character-set=utf8mb4 -u DB계정 -p DB이름 < 01_erdcloud_import.sql
-```
-
-첫 번째 실행이 성공하면 두 번째 파일을 적용한다. 비밀번호는 각 명령 실행 후 입력한다.
-
-```bash
-mysql --default-character-set=utf8mb4 -u DB계정 -p DB이름 < 02_mysql_constraints.sql
-```
-
-두 번째 실행이 성공하면 세 번째 파일을 적용한다.
-
-```bash
-mysql --default-character-set=utf8mb4 -u DB계정 -p DB이름 < 03_auth_tokens.sql
-```
-
-## 적용 확인
-
-대상 스키마를 선택한 상태에서 실행한다.
+로컬 MySQL에 접속해 빈 개발 DB를 만든다.
 
 ```sql
+CREATE DATABASE IF NOT EXISTS nocknock
+    CHARACTER SET utf8mb4
+    COLLATE utf8mb4_unicode_ci;
+```
+
+### MySQL Workbench로 구조 생성
+
+1. 로컬 MySQL에 접속한다.
+2. 사용할 스키마를 기본 스키마로 선택한다.
+3. `01_erdcloud_import.sql` 전체를 실행한다.
+4. 오류가 없으면 `02_mysql_constraints.sql` 전체를 실행한다.
+5. 오류가 없으면 `03_auth_tokens.sql` 전체를 실행한다.
+
+01~03에는 DB 선택 명령이 없으므로 실행 전에 대상 스키마를 선택해야 한다.
+
+기존 01·02 적용을 완료한 개발 DB에는 03만 추가 적용한다.
+
+### 터미널로 구조 생성
+
+백엔드 프로젝트 루트에서 실행한다. 아래는 로컬 `root` 계정과 `nocknock` DB를 사용하는 예시다. 접속 정보는 각자 환경에 맞춘다.
+
+```bash
+mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root -p nocknock < 01_erdcloud_import.sql
+```
+
+성공을 확인한 뒤 다음 명령을 실행한다.
+
+```bash
+mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root -p nocknock < 02_mysql_constraints.sql
+```
+
+성공을 확인한 뒤 세 번째 파일을 적용한다.
+
+```bash
+mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root -p nocknock < 03_auth_tokens.sql
+```
+
+비밀번호는 명령 실행 후 입력한다. 명령에 비밀번호 원문을 적지 않는다.
+
+### 구조 확인
+
+```sql
+USE nocknock;
+
 SELECT DATABASE();
 SHOW TABLES;
+SHOW CREATE TABLE categories;
 SHOW CREATE TABLE needs;
 SHOW CREATE TABLE return_feedbacks;
 SHOW CREATE TABLE auth_tokens;
 ```
 
-- 테이블이 12개 생성됐는지 확인한다.
-- `needs`: `open_slot` 생성 컬럼, `uq_needs_open_user_category` UNIQUE가 있어야 한다.
+- 테이블 12개가 있어야 한다.
+- `categories`: 추천 칩과 판별 키워드의 JSON 배열 CHECK가 있어야 한다.
+- `needs`: `open_slot` 생성 컬럼과 `uq_needs_open_user_category` UNIQUE가 있어야 한다.
 - `return_feedbacks`: `uq_return_feedbacks_knock` UNIQUE가 있어야 한다.
 - `auth_tokens`: `uq_auth_tokens_token_hash` UNIQUE와 `fk_auth_tokens_user_id` FK가 있어야 한다.
-- 각 파일 실행 중 오류가 없었는지 함께 확인한다.
 
-`open_slot`은 진행 중인 필요의 중복을 막는 기술 컬럼이다. 초기 11개 테이블은 ERDCloud의 95개 컬럼에 이 컬럼을 더한 96개 컬럼이며, 인증 토큰 테이블을 추가하면 총 103개 컬럼이다.
+실행 중 오류가 나면 다음 파일로 넘어가지 않는다. DDL은 앞부분이 이미 적용됐을 수 있으므로 현재 구조부터 확인한다.
+
+기존 데이터가 있는 DB를 초기화하거나 팀원이 적용한 구조를 변경할 때는 별도 변경 SQL과 적용 순서를 관리한다.
+
+## 품목 초기 데이터
+
+`04_categories_seed.sql`은 현재 품목 API 명세와 NOCK NOCK 기획 데이터를 기준으로 한다.
+
+| 품목 | 추천 칩 | 판별 키워드 |
+| --- | ---: | ---: |
+| 숏패딩 | 10 | 5 |
+| 롱패딩 | 10 | 4 |
+| 통학 백팩 | 1 | 3 |
+| 독서등 | 1 | 3 |
+| 합계 | 22 | 15 |
+
+- 숏패딩·롱패딩에는 필수 추천 칩 6개와 제외 추천 칩 4개가 있다.
+- 추천 칩 제공 개수와 사용자가 저장할 수 있는 조건 종류별 최대 5개 제한은 구분한다.
+- 통학 백팩의 `14인치 노트북 수납`, 독서등의 `밝기 조절`은 현재 API 예시에 포함된 시연용 값이다. 기획 문서에는 최종 확정이 필요한 항목으로 남아 있다.
+- 칩 판정 기준, 검증용 메모, 상품 수는 `categories`에 함께 저장하지 않는다.
+- 엑셀의 C1~C4는 원본 식별 코드이며 DB의 숫자 ID와 구분한다.
+- 이 파일에는 상품·광고주·사용자·사용자 기준·의뢰 데이터가 포함되지 않는다.
+
+### 시드 실행
+
+01~03 적용을 완료한 뒤 MySQL 명령줄 클라이언트로 파일 전체를 실행한다.
+
+```bash
+mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root -p < 04_categories_seed.sql
+```
+
+Apple Silicon Homebrew 환경에서 `mysql` 명령을 찾지 못하면 설치된 바이너리 경로를 지정할 수 있다.
+
+```bash
+/opt/homebrew/bin/mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root -p < 04_categories_seed.sql
+```
+
+- 파일 안에 `USE nocknock;`이 있다. 다른 개발 DB에 적용할 경우 이 DB 선택문도 함께 맞춰야 한다.
+- 프로시저·임시 테이블 생성과 `categories` 조회·추가·수정 권한이 있는 개발용 계정을 사용한다.
+- 프로시저 생성·삭제 DDL이 포함되므로 미완료 작업이 없는 연결에서 실행한다.
+- `DELIMITER`, 프로시저 정의, 호출, 삭제까지 파일 전체를 실행한다.
+- 애플리케이션의 자동 SQL 초기화 대상으로 등록하지 않는다.
+- 다른 데이터 입력 작업이나 다른 시드 실행과 동시에 실행하지 않는다.
+- 정상 완료 시 보조 프로시저와 임시 테이블은 정리된다.
+
+### 재실행 규칙
+
+- 기존 품목 ID를 유지하고 없는 품목만 추가한다.
+- 기존 JSON이 빈 배열이면 초기 데이터로 보완한다.
+- 이미 같은 데이터가 있으면 중복 생성하거나 생성·수정 시각을 변경하지 않는다.
+- 빈 배열을 보완한 행의 수정 시각은 갱신한다.
+- 기존의 비어 있지 않은 JSON이 다르면 덮어쓰지 않고 중단한다.
+- 중복된 품목명이나 예상 밖 품목이 있으면 중단한다.
+- 프로시저의 데이터 변경 처리 중 SQL 오류가 발생하면 해당 트랜잭션을 롤백한다.
+
+| 오류 문구 | 의미 |
+| --- | --- |
+| `Existing category JSON differs` | 기존 JSON이 시드와 다름 |
+| `Duplicate category names` | 같은 품목명이 여러 행에 존재 |
+| `Unexpected category exists` | 현재 시드에 없는 품목이 존재 |
+| `Category seed lock unavailable` | 시드 실행 잠금을 확보하지 못함 |
+
+오류가 발생하면 기존 데이터와 연결 관계를 확인한다. 데이터를 삭제하거나 오류 검사를 제거해서 재실행하지 않는다.
+
+### 데이터 확인
+
+```sql
+USE nocknock;
+
+SELECT
+    id,
+    name,
+    JSON_LENGTH(recommended_chips) AS chip_count,
+    JSON_LENGTH(classification_keywords) AS keyword_count
+FROM categories
+ORDER BY id;
+
+SELECT
+    COUNT(*) AS category_count,
+    SUM(JSON_LENGTH(recommended_chips)) AS total_chip_count,
+    SUM(JSON_LENGTH(classification_keywords)) AS total_keyword_count
+FROM categories;
+```
+
+초기 데이터 적용 결과는 품목 4개·추천 칩 22개·키워드 15개다. 품목 ID는 기존 DB 상태에 따라 달라질 수 있으며, 클라이언트는 API에서 반환한 ID를 사용한다.
 
 ## 애플리케이션 설정
 
-dev 환경의 JPA 설정은 다음과 같이 유지한다.
+IntelliJ의 `NocknockApplication` 실행 설정 등에 개발용 환경 변수를 등록한다.
 
-```yaml
-spring:
-  jpa:
-    hibernate:
-      ddl-auto: validate
+| 환경 변수 | 내용 |
+| --- | --- |
+| `SPRING_PROFILES_ACTIVE` | 로컬 개발은 `dev` |
+| `DB_URL` | 로컬 MySQL JDBC URL |
+| `DB_USERNAME` | 로컬 DB 계정 |
+| `DB_PASSWORD` | 로컬 DB 비밀번호 |
+
+로컬 JDBC URL 예시:
+
+```text
+jdbc:mysql://localhost:3306/nocknock?serverTimezone=UTC&characterEncoding=UTF-8
 ```
 
-엔티티는 SQL의 테이블명, 컬럼명, 타입에 맞춰 작성한다. 아직 작성하지 않은 엔티티까지 검사해주는 것은 아니며, `validate`가 모든 UNIQUE·CHECK·인덱스를 확인하는 것도 아니다.
+- dev/prod의 `ddl-auto`는 `validate`, `open-in-view`는 `false`로 유지한다.
+- dev에서는 `show-sql: true`, prod에서는 `show-sql: false`를 사용한다.
+- `validate`는 모든 UNIQUE·CHECK·인덱스까지 검증하는 기능이 아니다.
+- 엔티티의 테이블명·컬럼명·타입은 SQL과 일치시킨다.
+- `created_at`, `updated_at`은 DATETIME(6)이며 수정 시각은 JPA Auditing 등에서 관리한다.
+- `open_slot`은 자동 생성 컬럼으로 직접 입력하거나 수정하지 않는다.
+- 사용하는 Hibernate 버전에 맞는 JSON 매핑을 적용한다.
+- 실제 비밀값은 환경 변수로 관리하고 `.env`, `application-local.yml` 등은 Git에서 제외한다.
+- 환경 변수 변경 시 팀원에게 공유한다.
 
-- `id`: BIGINT 자동 증가
-- `created_at`, `updated_at`: DATETIME(6). 수정 시각 갱신은 JPA Auditing 등에서 처리
-- `open_slot`: 엔티티에서 생략하거나 읽기 전용으로 매핑. 직접 INSERT/UPDATE하지 않음
-- JSON 컬럼: 사용하는 Hibernate 버전에 맞는 JSON 매핑 적용
-
-프로젝트 루트의 SQL 세 개는 일반 앱 실행 시 자동으로 실행되지 않는다. 개발 DB에는 수동으로 적용하며, Flyway 도입 여부는 별도로 정한다. 통합 테스트에서는 테스트용 MySQL에만 세 SQL을 자동 적용한다.
-
-## 변경 및 재실행
-
-- 01·02는 초기 11개 테이블 구성용이며, 03은 인증 토큰 테이블 추가용이다. 적용이 끝난 파일을 같은 DB에 다시 실행하지 않는다.
-- 실행 중 오류가 나면 다음 파일로 넘어가지 않는다. DDL은 앞부분이 이미 적용됐을 수 있으므로 오류 원인과 현재 구조를 먼저 확인한다.
-- 기존 데이터가 있는 DB의 초기화가 필요하면 팀과 먼저 확인한다.
-- 팀원이 적용한 뒤 구조를 변경할 때는 별도의 변경 SQL을 추가하고 실행 순서를 공유한다.
-
-## 서버에서 처리할 항목
-
-DB 제약과 별개로 다음 항목을 구현한다.
-
-- 조건 종류별 최대 5개 제한
-- 같은 필요의 동시 심사 방지, 필요 종료와 심사 결과 저장의 충돌 처리
-- 노크의 심사·필요·사용자 및 상품 카테고리 일치 확인
-- 돌려보내기 상태 변경·피드백 저장·규칙 생성의 트랜잭션 처리
-- 동일 사용자·광고주의 활성 차단 규칙 중복 방지
-- 심사 당시 기준 사본 유지, JSON 내부 형식과 값 검사
-
-## 검증 기록
-
-기존 SQL 실행 검증 25개 항목을 통과했다. 실행 서버 버전은 `26.10.0`이며, MySQL 8.0.16 이상을 대상으로 작성했다. 팀에서 사용하는 MySQL 버전과 실제 엔티티 매핑에 대해서는 추가 확인이 필요하다.
-
-## 인증 API
+## 인증 및 품목 API
 
 | 기능 | 메서드 | 경로 | Bearer 인증 |
 | --- | --- | --- | --- |
@@ -122,17 +216,16 @@ DB 제약과 별개로 다음 항목을 구현한다.
 | 로그아웃 | POST | `/api/v1/auth/logout` | 필요 |
 | 내 정보 조회 | GET | `/api/v1/users/me` | 필요 |
 | 온보딩 완료 | PATCH | `/api/v1/users/me/onboarding` | 필요 |
+| 품목 목록 조회 | GET | `/api/v1/categories` | 필요 |
 
-- 회원가입, 로그인, 토큰 발급·저장, Bearer 인증, 로그아웃, 내 정보 조회 및 온보딩 완료 API를 구현했다.
-- 비밀번호는 PBKDF2 해시로, 인증 토큰은 SHA-256 해시로 저장한다.
-- 원문 비밀번호와 토큰은 로그, Git 저장소, 이슈 및 PR 본문에 남기지 않는다.
+### 공통 응답과 보안
 
-### 공통 응답
-
-일반 JSON 응답은 `BaseResponse`의 `success`, `code`, `message`, `data` 형식을 사용한다.
-
+- 일반 JSON API는 `BaseResponse`의 `success`, `code`, `message`, `data` 형식을 사용한다.
 - 실제 HTTP 상태와 응답 코드의 상태를 일치시킨다.
-- 반환할 데이터가 없거나 오류가 발생하면 `data`는 `null`이다.
+- 반환할 데이터가 없는 성공 응답과 일반 오류 응답의 `data`는 `null`이다.
+- 조회 결과가 빈 목록이면 해당 목록 필드는 `[]`이다.
+- 비밀번호는 PBKDF2 해시로, 인증 토큰은 SHA-256 해시로 저장한다.
+- 원문 비밀번호와 토큰은 로그·Git 저장소·이슈·PR 본문에 남기지 않는다.
 - 서버 내부 오류와 Stack Trace는 응답에 노출하지 않는다.
 
 ## 회원가입
@@ -142,8 +235,6 @@ POST /api/v1/auth/signup
 Content-Type: application/json
 ```
 
-요청 예시:
-
 ```json
 {
   "email": "user@example.com",
@@ -152,16 +243,16 @@ Content-Type: application/json
 ```
 
 - MEMBER 사용자를 생성하고 30일 유효 Bearer 토큰을 발급한다.
-- 이메일은 앞뒤 공백을 제거하고 소문자로 정규화한다.
-- 비밀번호는 공백 제거 및 대소문자 변환 없이 사용한다.
-- 회원과 토큰 저장은 하나의 트랜잭션으로 처리한다.
+- 이메일은 앞뒤 공백 제거 후 소문자로 정규화한다.
+- 비밀번호는 공백 제거와 대소문자 변환 없이 사용한다.
+- 사용자와 토큰 저장은 하나의 트랜잭션으로 처리한다.
 - 성공 시 토큰과 사용자 정보를 `data`에 반환한다.
 
 | 상황 | HTTP 상태 | 응답 코드 |
 | --- | --- | --- |
-| 회원가입 성공 | `200` | `COMMON200` |
-| 요청 형식·입력값 오류 | `400` | `COMMON400` |
-| 이미 가입된 이메일 | `409` | `AUTH409` |
+| 성공 | 200 | COMMON200 |
+| 요청 형식·입력값 오류 | 400 | COMMON400 |
+| 이미 가입된 이메일 | 409 | AUTH409 |
 
 ## 로그인
 
@@ -170,8 +261,6 @@ POST /api/v1/auth/login
 Content-Type: application/json
 ```
 
-요청 예시:
-
 ```json
 {
   "email": "user@example.com",
@@ -179,83 +268,55 @@ Content-Type: application/json
 }
 ```
 
-예시 값은 실제 로컬에서 가입한 계정 정보로 바꾼다.
+예시는 실제 로컬에서 가입한 계정 정보로 바꾼다.
 
-- 이메일은 회원가입과 동일하게 앞뒤 공백 제거 후 소문자로 정규화한다.
-- 이메일은 필수이며 올바른 이메일 형식과 최대 255자 제한을 검증한다.
-- 비밀번호는 필수이며 현재 회원가입 정책과 동일하게 8~64자를 검증한다.
-- 비밀번호 원문을 변경하지 않고 기존 PasswordEncoder의 `matches()`로 검증한다.
-- 로그인 성공 시 기존 사용자에게 새로운 30일 유효 토큰을 발급한다.
-- 로그인마다 별도의 토큰을 발급하며 기존의 유효 토큰은 유지한다.
-- 로그인 API는 Bearer 토큰 없이 호출할 수 있다.
-- Authorization 헤더에 만료되거나 폐기된 토큰이 남아 있어도 이메일·비밀번호로 로그인할 수 있다.
-
-성공 응답의 `data`에는 다음 필드를 포함한다.
-
-| 필드 | 설명 |
-| --- | --- |
-| `accessToken` | 발급한 토큰 원문 |
-| `tokenType` | `Bearer` |
-| `expiresIn` | 유효기간(초), `2592000` |
-| `expiresAt` | 만료 시각(UTC) |
-| `user` | 기존 UserResponse 형식의 사용자 정보 |
-
-사용자 정보에는 비밀번호와 비밀번호 해시를 포함하지 않으며, 인증 응답에 토큰 해시를 포함하지 않는다.
+- 이메일은 공백 제거와 소문자 정규화 후 검증한다. 필수·이메일 형식·최대 255자를 검사한다.
+- 비밀번호는 필수이며 8~64자를 검증한다. 원문을 변경하지 않고 PasswordEncoder의 `matches()`로 확인한다.
+- 성공할 때마다 새로운 30일 유효 토큰을 발급하고 기존 유효 토큰은 유지한다.
+- Bearer 토큰 없이 호출할 수 있다. 만료·폐기된 토큰이 헤더에 남아 있어도 계정 정보로 로그인할 수 있다.
+- 성공 시 `accessToken`, `tokenType`, `expiresIn`, `expiresAt`, `user`를 반환한다.
+- `tokenType`은 `Bearer`, `expiresIn`은 `2592000`초다.
+- 사용자 정보에는 비밀번호 해시를, 인증 응답에는 토큰 해시를 포함하지 않는다.
 
 | 상황 | HTTP 상태 | 응답 코드 |
 | --- | --- | --- |
-| 로그인 성공 | `200` | `COMMON200` |
-| 요청 형식·입력값 오류 | `400` | `COMMON400` |
-| 이메일·비밀번호 불일치 | `401` | `AUTH401` |
+| 성공 | 200 | COMMON200 |
+| 요청 형식·입력값 오류 | 400 | COMMON400 |
+| 이메일·비밀번호 불일치 | 401 | AUTH401 |
 
-이메일이 없거나 비밀번호가 일치하지 않는 경우 모두 다음 메시지를 반환한다.
-
-```text
-이메일이나 비밀번호가 맞지 않습니다.
-```
+없는 이메일과 잘못된 비밀번호는 모두 `이메일이나 비밀번호가 맞지 않습니다.`라는 같은 메시지를 반환한다.
 
 ## Bearer 인증 및 내 정보 조회
 
-### 인증 방법
-
-회원가입 또는 로그인 응답의 `data.accessToken`을 사용한다. 인증이 필요한 API를 호출할 때 다음 HTTP 요청 헤더를 전달한다.
-
-```http
-Authorization: Bearer {accessToken}
-```
-
-`{accessToken}`은 발급받은 실제 토큰으로 바꾼다. 중괄호는 포함하지 않는다.
-
-- 토큰 유효기간은 발급 시점부터 30일이다.
-- 만료 시각에 도달한 토큰과 폐기된 토큰은 인증에 사용할 수 없다.
-- 서버는 전달받은 토큰을 해시로 변환한 뒤 DB에서 조회하고 만료·폐기 여부를 확인한다.
-- 인증에는 Authorization 헤더를 사용한다. 쿼리 파라미터로 전달한 토큰은 인증에 사용하지 않는다.
-- HTTP 세션에 인증 정보를 유지하지 않으며 요청마다 토큰을 검증한다.
-
-### 내 정보 조회
+회원가입 또는 로그인 응답의 `data.accessToken`을 헤더에 전달한다.
 
 ```http
 GET /api/v1/users/me
 Authorization: Bearer {accessToken}
 ```
 
-인증된 사용자 본인의 정보를 반환한다. 사용자 ID는 인증 정보에서 가져오며, 요청에 다른 사용자 ID를 전달해도 조회 대상을 변경할 수 없다.
+- `{accessToken}`을 토큰 원문으로 바꾸며 중괄호는 포함하지 않는다.
+- 발급 시점부터 30일이며 만료 시각부터 인증에 사용할 수 없다.
+- 서버는 토큰 해시를 DB에서 조회하고 만료·폐기 여부를 확인한다.
+- 쿼리 파라미터로 전달한 토큰은 인증에 사용하지 않는다.
+- HTTP 세션에 인증 정보를 유지하지 않고 요청마다 검증한다.
+- 사용자 ID는 인증 정보에서 가져오므로 요청에 다른 ID를 전달해도 조회 대상이 바뀌지 않는다.
 
-| 필드 | 설명 |
+| 응답 필드 | 내용 |
 | --- | --- |
-| `userId` | 사용자 ID |
+| `userId` | 본인 사용자 ID |
 | `email` | 이메일 |
 | `onboardingCompleted` | 온보딩 완료 여부 |
-| `onboardingCompletedAt` | 온보딩 완료 시각. 미완료 시 `null` |
-| `createdAt` | 가입 시각 |
+| `onboardingCompletedAt` | UTC 완료 시각. 미완료 시 null |
+| `createdAt` | UTC 가입 시각 |
 
-내 정보 응답에는 비밀번호, 비밀번호 해시, 토큰 원문 및 토큰 해시를 포함하지 않는다.
+내 정보에는 비밀번호·비밀번호 해시·토큰 원문·토큰 해시를 포함하지 않는다.
 
 | 상황 | HTTP 상태 | 응답 코드 |
 | --- | --- | --- |
-| 정상 조회 | `200` | `COMMON200` |
-| 토큰 누락·형식 오류·미등록·만료·폐기 등 인증 실패 | `401` | `COMMON401` |
-| 인증 처리 중 예상하지 못한 서버 오류 | `500` | `COMMON500` |
+| 정상 조회 | 200 | COMMON200 |
+| 토큰 누락·형식 오류·미등록·만료·폐기 등 | 401 | COMMON401 |
+| 예상하지 못한 서버 오류 | 500 | COMMON500 |
 
 ## 로그아웃
 
@@ -264,19 +325,11 @@ POST /api/v1/auth/logout
 Authorization: Bearer {accessToken}
 ```
 
-요청 본문은 필요하지 않다.
-
-- Authorization 헤더에 담긴 현재 토큰만 폐기한다.
-- 사용자 ID나 별도의 토큰을 요청 본문·쿼리로 지정하여 폐기 대상을 변경할 수 없다.
+- 요청 본문 없이 현재 헤더의 토큰만 폐기한다.
+- 사용자 ID나 다른 토큰을 본문·쿼리로 전달해 폐기 대상을 변경할 수 없다.
 - 토큰 행을 삭제하지 않고 `revoked_at`에 폐기 시각을 기록한다.
-- 폐기한 토큰은 이후 인증에 사용할 수 없다.
-- 같은 사용자의 다른 유효 토큰은 유지한다.
-- 브라우저의 토큰 삭제와 시작 화면 이동은 프론트엔드에서 처리한다.
-
-| 상황 | HTTP 상태 | 응답 코드 |
-| --- | --- | --- |
-| 로그아웃 성공 | `200` | `COMMON200` |
-| 토큰 누락·형식 오류·미등록·만료·폐기 | `401` | `COMMON401` |
+- 폐기한 토큰은 이후 인증에 사용할 수 없으며 다른 유효 토큰은 유지한다.
+- 브라우저의 토큰 제거와 화면 이동은 프론트엔드에서 처리한다.
 
 성공 응답:
 
@@ -289,103 +342,111 @@ Authorization: Bearer {accessToken}
 }
 ```
 
-이미 폐기된 토큰으로 다시 로그아웃하면 `401 / COMMON401`을 반환한다.
+정상 로그아웃은 `200 / COMMON200`이다. 토큰 누락·형식 오류·미등록·만료·폐기는 `401 / COMMON401`이며 이미 폐기한 토큰으로 반복 로그아웃해도 401을 반환한다.
 
 ## 온보딩 완료
-
-기능명세의 U-2 온보딩 완료 기록을 처리한다.
 
 ```http
 PATCH /api/v1/users/me/onboarding
 Authorization: Bearer {accessToken}
 ```
 
-요청 본문은 필요하지 않다.
-
-- 인증된 사용자 본인의 온보딩 완료 시각을 기록한다.
+- 요청 본문 없이 인증된 사용자 본인의 완료 시각을 기록한다.
 - 사용자 ID와 완료 시각은 요청값으로 받지 않는다.
-- 서버 Clock을 사용해 UTC 기준 시각을 계산한다.
-- 기존 `users.onboarding_completed_at` 컬럼에 마이크로초 단위로 저장한다.
-- 최초 완료 시각을 기록하고 반복 호출 시 기존 시각을 유지한다.
-- 같은 사용자의 동시 완료 요청은 트랜잭션과 사용자 행 잠금으로 순서대로 처리한다.
-- 완료 응답에는 기존 UserResponse를 사용한다.
-- 온보딩 화면 표시 여부와 홈 이동은 프론트엔드에서 처리한다.
+- 서버 Clock의 UTC 시각을 마이크로초 단위로 기존 `users.onboarding_completed_at`에 저장한다.
+- 최초 완료 시각을 유지하며 같은 사용자의 동시 요청은 사용자 행 잠금으로 순서대로 처리한다.
+- 응답은 기존 UserResponse이며 내 정보 조회에서도 같은 상태와 시각을 반환한다.
+- 화면 표시 여부와 홈 이동은 프론트엔드에서 처리한다.
 
 | 상황 | HTTP 상태 | 응답 코드 |
 | --- | --- | --- |
-| 최초 완료 | `200` | `COMMON200` |
-| 반복 완료 요청 | `200` | `COMMON200` |
-| 토큰 누락·형식 오류·미등록·만료·폐기 등 인증 실패 | `401` | `COMMON401` |
-| 예상하지 못한 서버 오류 | `500` | `COMMON500` |
+| 최초 완료·반복 호출 | 200 | COMMON200 |
+| 인증 실패 | 401 | COMMON401 |
+| 예상하지 못한 서버 오류 | 500 | COMMON500 |
 
-성공 응답 예시:
+`onboarding_completed_at`은 `@JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)`으로 매핑한다. UTC LocalDateTime을 DATETIME(6)에 그대로 저장하며 JDBC 직접 조회로 저장 값을 검증한다.
 
-```json
-{
-  "success": true,
-  "code": "COMMON200",
-  "message": "요청이 성공적으로 처리되었습니다.",
-  "data": {
-    "userId": 1,
-    "email": "user@example.com",
-    "onboardingCompleted": true,
-    "onboardingCompletedAt": "2026-12-21T03:01:00.123456Z",
-    "createdAt": "2026-12-21T03:00:00.123456Z"
-  }
-}
+## 품목 목록 조회
+
+```http
+GET /api/v1/categories
+Authorization: Bearer {accessToken}
 ```
 
-완료 후 내 정보 조회에서도 `onboardingCompleted: true`와 같은 완료 시각을 반환한다.
+요청 본문과 필수 쿼리 파라미터는 없다.
 
-`onboarding_completed_at`은 `@JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)`으로 매핑한다. 계산한 UTC LocalDateTime을 DATETIME(6)에 그대로 저장하고, JDBC 직접 조회로 실제 저장 값까지 검증한다.
+| 응답 필드 | 내용 |
+| --- | --- |
+| `data.categories` | 품목 목록. 없으면 [] |
+| `categories[].categoryId` | DB의 숫자형 품목 ID |
+| `categories[].name` | 품목명 |
+| `categories[].recommendedChips` | 추천 칩 배열 |
+| `recommendedChips[].type` | MUST_HAVE 또는 AVOID |
+| `recommendedChips[].order` | 같은 종류 내 표시 순서 |
+| `recommendedChips[].content` | 추천 조건 문구 |
+
+- 품목은 ID 오름차순으로 반환한다.
+- 추천 칩은 MUST_HAVE, AVOID 순으로 묶고 각 종류 안에서 order 오름차순으로 반환한다.
+- 상품이 없는 품목도 반환한다.
+- `classification_keywords`, 내부 판정 기준, 생성·수정 시각은 응답에 포함하지 않는다.
+- 조회는 `@Transactional(readOnly = true)`로 처리한다.
+- 판별 키워드 적재와 품목 판별 API 구현은 별개이며, 이 API는 목록 조회만 담당한다.
+
+| 상황 | HTTP 상태 | 응답 코드 |
+| --- | --- | --- |
+| 정상 조회·빈 목록 | 200 | COMMON200 |
+| 인증 실패 | 401 | COMMON401 |
+| 예상하지 못한 서버 오류 | 500 | COMMON500 |
+
+명세: [품목 목록 조회 API](https://app.notion.com/p/57ee77d836cb82ac875c016d81f3d779)
 
 ## Swagger에서 사용하기
 
-기존 DB 환경 변수를 설정하고 `dev` 프로필로 애플리케이션을 실행한다.
-
-접속 주소:
+DB 환경 변수를 설정하고 `dev` 프로필로 `NocknockApplication`을 실행한다.
 
 ```text
 http://localhost:8080/swagger-ui/index.html
 ```
 
-### 로그인 및 내 정보 조회
+### 로그인 및 내 정보
 
-1. 계정이 없다면 `POST /api/v1/auth/signup`으로 가입한다.
-2. `POST /api/v1/auth/login`에 가입한 이메일·비밀번호를 입력한다.
-3. 응답의 `data.accessToken` 값을 복사한다.
-4. Swagger의 `Authorize` 버튼을 누른다.
-5. 토큰 값만 입력한다. `Bearer ` 접두사는 Swagger가 자동으로 붙인다.
-6. `GET /api/v1/users/me`를 호출해 본인 정보가 반환되는지 확인한다.
+1. 계정이 없다면 회원가입한다.
+2. 로그인 API에 이메일과 비밀번호를 입력한다.
+3. 응답의 `data.accessToken`을 복사한다.
+4. `Authorize`에 토큰 원문만 입력한다. Bearer 접두사는 자동으로 붙는다.
+5. 내 정보 조회에서 본인 정보가 반환되는지 확인한다.
 
-### 온보딩 완료 확인
+### 온보딩
 
-1. 온보딩 미완료 계정의 토큰을 Authorize에 입력한다.
-2. 내 정보 조회에서 `onboardingCompleted: false`인지 확인한다.
-3. 요청 본문 없이 `PATCH /api/v1/users/me/onboarding`을 호출한다.
-4. `onboardingCompleted: true`와 서버의 UTC 완료 시각이 반환되는지 확인한다.
-5. 내 정보 조회에서도 같은 완료 상태와 시각이 반환되는지 확인한다.
-6. 완료 API를 다시 호출해 최초 완료 시각이 유지되는지 확인한다.
+1. 미완료 사용자의 토큰으로 내 정보를 조회한다.
+2. 본문 없이 온보딩 완료 API를 호출한다.
+3. `onboardingCompleted: true`와 UTC 완료 시각을 확인한다.
+4. 내 정보 조회와 반복 완료 호출에서도 최초 시각이 유지되는지 확인한다.
 
-### 로그아웃 및 다른 토큰 유지 확인
+### 품목
 
-1. 같은 계정으로 두 번 로그인해 토큰 A와 토큰 B를 받는다.
-2. Authorize에 토큰 A를 입력한다.
-3. 내 정보 조회가 성공하는지 확인한다.
-4. `POST /api/v1/auth/logout`을 호출한다.
-5. `200 / COMMON200`, `data: null`인지 확인한다.
-6. 토큰 A를 유지한 상태로 내 정보 조회를 다시 호출한다.
-7. `401 / COMMON401`인지 확인한다.
-8. Authorize 값을 토큰 B로 바꾼다.
-9. 내 정보 조회가 다시 성공하는지 확인한다.
+1. 로컬 DB에 04 시드를 적용한다.
+2. 로그인 토큰을 Authorize에 등록한다.
+3. `GET /api/v1/categories`를 호출한다.
+4. 품목 4개와 추천 칩 합계 22개를 확인한다.
+5. 상품이 없는 품목도 포함되고 판별 키워드는 응답에 없는지 확인한다.
+6. 인증 값을 제거하고 다시 호출하면 `401 / COMMON401`인지 확인한다.
 
-Swagger의 Authorize 창에 있는 `Logout` 버튼은 Swagger에 저장한 인증 값을 제거한다. 서버 토큰 폐기는 `POST /api/v1/auth/logout` API를 호출해야 한다.
+### 로그아웃과 다른 토큰 유지
 
-운영 환경인 `prod` 프로필에서는 Swagger UI와 API 문서를 비활성화한다.
+1. 같은 계정으로 두 번 로그인해 토큰 A와 B를 받는다.
+2. A로 내 정보 조회가 성공하는지 확인한다.
+3. A로 로그아웃 API를 호출해 `200 / COMMON200`, `data: null`을 확인한다.
+4. A를 유지한 채 내 정보를 조회하면 `401 / COMMON401`이어야 한다.
+5. B로 바꾸면 내 정보 조회가 성공해야 한다.
+
+Swagger Authorize 창의 `Logout`은 화면에 저장한 인증 값을 제거한다. 서버 토큰 폐기는 로그아웃 API로 처리한다.
+
+`prod` 프로필에서는 Swagger UI와 API 문서를 비활성화한다.
 
 ## 테스트 실행
 
-통합 테스트에는 실행 중인 Docker 호환 엔진이 필요하다. Testcontainers가 별도 MySQL 8.4 컨테이너를 생성하므로 로컬 개발 DB의 데이터를 사용하지 않는다. 최초 실행 시 컨테이너 이미지를 다운로드한다.
+통합 테스트는 실행 중인 Docker 호환 엔진을 사용한다. Testcontainers가 별도 MySQL 8.4 컨테이너를 생성하며 로컬 개발 DB 데이터를 사용하지 않는다. 최초 실행 시 이미지를 다운로드한다.
 
 | 테스트 클래스 | 테스트 DB |
 | --- | --- |
@@ -393,86 +454,76 @@ Swagger의 Authorize 창에 있는 `Logout` 버튼은 Swagger에 저장한 인�
 | `AuthTokenAuthenticationIntegrationTest` | `nocknock_token_test` |
 | `AuthLoginLogoutIntegrationTest` | `nocknock_login_logout_test` |
 | `UserOnboardingIntegrationTest` | `nocknock_onboarding_test` |
+| `CategoryIntegrationTest` | `nocknock_category_test` |
 
-프로젝트 루트의 SQL 세 개를 테스트 DB에 자동 적용한 뒤 JPA 매핑을 검증한다.
+위 테스트는 01~03을 테스트 DB에 적용하고 JPA 매핑을 검증한다. `processTestResources`는 01~04를 `db` 리소스로 복사하지만 04는 일반 스키마 초기화에 등록하지 않는다.
 
-### 회원가입 통합 테스트
+### 인증·온보딩 통합 테스트
+
+각 명령은 프로젝트 루트에서 실행한다.
 
 ```bash
 bash gradlew test --tests '*AuthSignupIntegrationTest'
 ```
 
-다음을 검증한다.
-
-- 정상 회원가입과 비밀번호·토큰 해시 저장
-- 일반 중복 가입 처리
-- 실제 DB UNIQUE 위반 처리
-- 토큰 저장 실패 시 사용자 저장 롤백
-
-### Bearer 인증 통합 테스트
+정상 가입, 비밀번호·토큰 해시 저장, 중복 가입, 실제 UNIQUE 위반, 토큰 저장 실패 시 사용자 저장 롤백을 검증한다.
 
 ```bash
 bash gradlew test --tests '*AuthTokenAuthenticationIntegrationTest'
 ```
 
-다음을 검증한다.
-
-- 회원가입 → 토큰 발급 → 내 정보 조회
-- 인증된 사용자 본인의 정보 반환
-- 만료 직전 인증 성공 및 만료 시각부터 인증 차단
-- DB에 폐기 상태를 저장한 토큰 차단
-- 변조 토큰 차단
-- Authorization 헤더가 없거나 쿼리로만 전달한 토큰의 인증 실패
-- 내 정보 응답의 비밀번호 해시·토큰 관련 값 제외
-
-### 로그인·로그아웃 통합 테스트
+실제 가입 토큰으로 본인 조회, 만료 경계, DB에 저장한 폐기 상태, 변조 토큰과 쿼리 전달 토큰의 인증 차단을 검증한다.
 
 ```bash
 bash gradlew test --tests '*AuthLoginLogoutIntegrationTest'
 ```
 
-다음을 검증한다.
-
-- 실제 비밀번호 검증 후 새 토큰 발급 및 내 정보 조회
-- 로그인 토큰의 DB 해시 저장과 30일 유효기간
-- 로그아웃 API 호출 후 DB의 폐기 시각 저장
-- 폐기된 토큰의 내 정보 조회 및 반복 로그아웃 차단
-- 같은 사용자의 다른 로그인 토큰과 가입 토큰 유지
-- 없는 이메일·잘못된 비밀번호에 동일한 로그인 실패 응답 반환
-- 로그인 실패 시 새 사용자·토큰 생성 없음
-- 폐기된 토큰이 헤더에 남아 있는 상태에서 재로그인
-- 만료 시각에 도달한 토큰의 로그아웃 차단
-- Authorization 헤더 없이 쿼리로만 토큰을 전달한 로그아웃 차단
-
-### 온보딩 통합 테스트
+실제 비밀번호 검증, 새 토큰과 30일 유효기간, DB 토큰 해시, 현재 토큰 폐기, 다른 토큰 유지, 동일한 로그인 실패 응답, 실패 시 추가 저장 없음, 폐기 토큰이 남은 재로그인, 만료·쿼리 토큰의 로그아웃 차단을 검증한다.
 
 ```bash
 bash gradlew test --tests '*UserOnboardingIntegrationTest'
 ```
 
-다음 항목을 검증한다.
+실제 MySQL 완료 시각 저장·재조회, UTC·마이크로초 값, 반복 호출 시 최초 시각 유지, 본인 처리, 인증 실패 시 상태 유지, 동시 요청과 실제 행 잠금, 응답의 민감 정보 제외를 검증한다.
 
-- 회원가입 시 발급한 토큰으로 온보딩 완료 API를 호출한다.
-- 완료 시각이 MySQL에 저장되고 별도 요청의 내 정보 조회에서 같은 값을 반환한다.
-- JDBC 직접 조회에서도 UTC·마이크로초 기준의 실제 DB 값이 일치한다.
-- 반복 호출 시 최초 완료 시각과 기존 수정 시각을 유지한다.
-- 요청에 다른 사용자 ID나 완료 시각을 전달해도 인증된 사용자 본인만 처리한다.
-- 토큰 누락·잘못된 형식·미등록·만료·폐기·쿼리 전달의 6가지 인증 실패 상황에서 사용자 상태가 변경되지 않는다.
-- 서로 다른 서버 시각을 사용하는 동시 요청이 모두 최초 완료 시각을 반환한다.
-- 별도 DB 연결로 MySQL의 실제 사용자 행 잠금을 확인한다.
-- 완료 응답에 비밀번호·비밀번호 해시·토큰 정보가 포함되지 않는다.
+토큰 인증·로그인·로그아웃·온보딩 통합 테스트는 Clock을 제어하고 실제 인증 필터·서비스·Repository·비밀번호 검증·토큰 생성 및 해시 변환을 사용한다.
 
-통합 테스트는 Clock만 제어하고 실제 인증 필터·서비스·Repository와 MySQL을 사용한다.
+### 품목 서비스·컨트롤러 테스트
 
-테스트 클래스에는 전체 요청을 감싸는 `@Transactional`을 적용하지 않는다. API 요청의 트랜잭션 종료 후 DB를 새로 조회해 저장 결과를 확인한다.
+```bash
+bash gradlew test --tests '*CategoryServiceTest' --tests '*CategoryControllerTest'
+```
 
-동시 요청 테스트는 래치로 요청 순서를 제어하고 제한 시간을 설정한다. 테스트 종료 시 작업 스레드와 DB 연결을 정리한다.
+- 서비스: 빈 목록, 칩 종류·순서 정렬, 원래 칩 목록 유지, 추천 칩이 없는 품목 포함
+- 컨트롤러: 응답 구조, 내부 필드 제외, 빈 배열, 인증 실패, 내부 오류의 공통 응답 처리
 
-통합 테스트의 요청·응답 자동 출력은 비활성화해 원문 토큰이 출력되지 않도록 한다.
+### 품목 MySQL 통합 테스트
 
-토큰 인증·로그인·로그아웃·온보딩 통합 테스트는 Clock만 제어한다. 인증 필터·서비스·Repository·비밀번호 검증·토큰 생성과 해시 변환은 실제 구현을 사용한다.
+```bash
+bash gradlew test --tests '*CategoryIntegrationTest'
+```
 
-테스트 클래스에는 전체 요청을 감싸는 `@Transactional`을 적용하지 않는다. API 요청의 트랜잭션 종료 후 DB를 다시 조회해 저장 결과를 확인한다.
+다음을 검증한다.
+
+- MySQL JSON을 추천 칩 record·enum과 키워드 목록으로 매핑
+- 빈 JSON 배열을 빈 Java 목록으로 매핑
+- 실제 가입 토큰을 통한 품목 조회와 칩 정렬
+- 상품이 0개인 상태에서도 시드 품목 4개 반환
+- 품목이 없으면 빈 배열 반환, 토큰이 없으면 401 반환
+- 시드 결과의 품목 4개·추천 칩 22개·키워드 15개
+- 재실행 시 품목 ID·JSON·생성/수정 시각·상품 연결 유지
+- 기존 빈 배열 보완 시 품목 ID 유지
+- 기존 JSON 불일치·중복 품목명·예상 밖 품목이 있으면 중단하고 데이터 유지
+
+품목 통합 테스트는 실제 인증 필터·서비스·Repository·MySQL을 사용한다. 04 파일에서 DB 선택문만 테스트 DB 이름으로 바꾸고 컨테이너 안의 MySQL 명령줄 클라이언트로 전체 실행한다. DELIMITER와 프로시저를 테스트 코드에서 임의로 분할하지 않는다.
+
+### 공통 검증 방식
+
+- 통합 테스트 전체를 `@Transactional`로 감싸지 않는다. API 트랜잭션이 끝난 뒤 DB를 다시 조회한다.
+- 동시 요청 테스트는 제한 시간을 설정하고 작업 스레드와 DB 연결을 정리한다.
+- 통합 테스트의 요청·응답 자동 출력은 비활성화한다.
+- 일반 앱은 기존 DB 환경 변수를 사용하고 통합 테스트 DB 접속 정보는 Testcontainers가 제공한다.
+- 운영 환경 Swagger 비활성화는 별도 테스트로 검증한다.
 
 ### 전체 빌드 및 테스트
 
@@ -480,9 +531,18 @@ bash gradlew test --tests '*UserOnboardingIntegrationTest'
 bash gradlew build
 ```
 
-- Docker가 없는 경우 통합 테스트를 건너뛰지 않고 실패로 처리한다.
-- 테스트 결과는 `build/reports/tests/test/index.html`에서 확인한다.
-- 일반 앱 실행은 기존 DB 환경 변수 설정을 사용한다.
-- 통합 테스트용 DB 접속 정보는 Testcontainers가 제공한다.
-- 통합 테스트의 요청·응답 자동 출력은 비활성화한다.
-- 요청 검증, 서비스 처리, 인증 필터, API 보안 설정, Swagger 문서 및 운영 환경 문서 비활성화는 별도 테스트로 검증한다.
+- Docker가 없으면 MySQL 통합 테스트를 건너뛰지 않고 실패로 처리한다.
+- CI는 Java 21에서 `./gradlew build`를 실행하며 `-x test`를 사용하지 않는다.
+- 결과는 `build/reports/tests/test/index.html`에서 확인한다.
+- 실제 Gemini 호출 시나리오는 `RUN_GEMINI_REVIEW_TEST=true`일 때 실행하도록 되어 있어 기본 빌드에서는 해당 테스트가 건너뛰어진다.
+
+## DB 제약 외 서버 처리 항목
+
+- 조건 종류별 최대 5개 제한
+- 같은 필요의 동시 심사 방지와 필요 종료·결과 저장의 충돌 처리
+- 노크의 심사·필요·사용자·상품 카테고리 일치 확인
+- 돌려보내기 상태 변경·피드백 저장·규칙 생성의 트랜잭션 처리
+- 동일 사용자·광고주의 활성 차단 규칙 중복 방지
+- 심사 당시 기준 사본 유지와 JSON 내부 값 검사
+
+위 항목의 구현 여부는 각 기능 이슈에서 관리한다.
