@@ -7,6 +7,7 @@ import com.nocknock.domain.knock.controller.KnockController;
 import com.nocknock.domain.knock.service.KnockAdmitService;
 import com.nocknock.domain.knock.service.KnockDetailService;
 import com.nocknock.domain.knock.service.KnockQueryService;
+import com.nocknock.domain.knock.service.KnockReturnService;
 import com.nocknock.domain.user.controller.UserController;
 import com.nocknock.domain.user.service.UserService;
 import com.nocknock.global.exception.GlobalExceptionHandler;
@@ -63,6 +64,9 @@ class SwaggerDocumentationTest {
 
     @MockitoBean
     private KnockAdmitService knockAdmitService;
+
+    @MockitoBean
+    private KnockReturnService knockReturnService;
 
     @MockitoBean
     private CategoryService categoryService;
@@ -191,6 +195,31 @@ class SwaggerDocumentationTest {
         assertTrue(responses.has("404"));
         assertTrue(responses.has("409"));
         assertTrue(responses.has("500"));
+    }
+
+    @Test
+    void documentsKnockReturnAsAProtectedPostWithAJsonRequestBody() throws Exception {
+        var result = mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn();
+        JsonNode document = objectMapper.readTree(result.getResponse().getContentAsString());
+        JsonNode operation = document.path("paths").path("/api/v1/knocks/{knockId}/return").path("post");
+        JsonNode requestBody = operation.path("requestBody");
+        JsonNode responses = operation.path("responses");
+
+        assertTrue(operation.path("security").path(0).path("bearerAuth").isArray());
+        assertEquals(1, operation.path("parameters").size());
+        assertEquals("knockId", operation.path("parameters").path(0).path("name").asString());
+        assertTrue(requestBody.path("required").asBoolean());
+        assertTrue(requestBody.path("content").has("application/json"));
+        var schemas = document.path("components").path("schemas");
+        var requestSchema = schemas.path("KnockReturnRequest");
+        assertEquals("reasons", requestSchema.path("required").path(0).asString());
+        assertEquals(50, requestSchema.path("properties").path("memo").path("maxLength").asInt());
+        assertTrue(schemas.path("KnockReturnResponse").path("properties").has("budgetSuggestion"));
+        assertTrue(schemas.path("KnockReturnResponse").path("properties").has("nextKnockId"));
+        for (String code : new String[]{"200", "400", "401", "404", "409", "500"}) {
+            assertTrue(responses.has(code));
+        }
+        assertTrue(responses.path("400").path("description").asString().contains("FEEDBACK400"));
     }
 
     @Test

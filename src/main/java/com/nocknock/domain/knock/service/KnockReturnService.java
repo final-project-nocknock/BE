@@ -4,6 +4,7 @@ import com.nocknock.domain.category.repository.CategoryRepository;
 import com.nocknock.domain.knock.dto.response.KnockReturnResponse;
 import com.nocknock.domain.knock.dto.response.KnockReturnResponse.BudgetSuggestion;
 import com.nocknock.domain.knock.entity.ReturnFeedback;
+import com.nocknock.domain.knock.entity.ReturnReason;
 import com.nocknock.domain.knock.exception.KnockErrorCode;
 import com.nocknock.domain.knock.repository.KnockQueryRepository;
 import com.nocknock.domain.knock.repository.KnockRepository;
@@ -24,7 +25,6 @@ import java.util.List;
 @RequiredArgsConstructor
 public class KnockReturnService {
 
-    private static final String PRICE_TOO_HIGH = "PRICE_TOO_HIGH";
     private static final int BUDGET_STEP = 10_000;
 
     private final KnockRepository knockRepository;
@@ -56,7 +56,7 @@ public class KnockReturnService {
                 .orElseThrow(() -> new CustomException(GlobalErrorCode.INTERNAL_SERVER_ERROR));
         returnFeedbackRepository.save(new ReturnFeedback(knockId, reasons, incorrectCriterionIds, productPrice, memo));
 
-        var budgetSuggestion = reasons.contains(PRICE_TOO_HIGH)
+        var budgetSuggestion = reasons.contains(ReturnReason.PRICE_TOO_HIGH.name())
                 ? suggestBudget(need.categoryId(), productPrice)
                 : null;
         var nextKnockId = knockQueryRepository.findNextUndecidedKnockId(userId, needId, knockId).orElse(null);
