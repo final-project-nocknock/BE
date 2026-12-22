@@ -1,9 +1,14 @@
 package com.nocknock.domain.knock.service;
 
+import com.nocknock.domain.knock.dto.response.KnockReturnResponse;
+import com.nocknock.domain.knock.dto.response.KnockReturnResponse.BudgetSuggestion;
+import com.nocknock.domain.knock.entity.Knock;
 import com.nocknock.domain.knock.exception.KnockErrorCode;
 import com.nocknock.global.exception.CustomException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -72,6 +77,7 @@ class KnockReturnIntegrationTest {
         jdbc.update("DELETE FROM knocks");
         jdbc.update("DELETE FROM reviews");
         jdbc.update("DELETE FROM needs");
+        jdbc.update("DELETE FROM criteria_sets");
         jdbc.update("DELETE FROM products");
         jdbc.update("DELETE FROM advertisers");
         jdbc.update("DELETE FROM categories");
@@ -101,7 +107,7 @@ class KnockReturnIntegrationTest {
     @Test
     void returnsAnOwnedOpenedKnockAndStoresFeedbackOnlyOnce() {
         jdbc.update("UPDATE products SET price = 189000 WHERE id = 1");
-        service.returnKnock(USER_ID, KNOCK_ID, List.of("PRICE"), List.of(15L), "Test memo");
+        service.returnKnock(USER_ID, KNOCK_ID, List.of("PRICE_TOO_HIGH"), List.of(15L), "Test memo");
 
         when(clock.instant()).thenReturn(NOW.plusSeconds(30));
         assertEquals(KnockErrorCode.KNOCK_CONFLICT,
@@ -114,12 +120,84 @@ class KnockReturnIntegrationTest {
                 SELECT reasons, incorrect_criterion_ids, returned_price, memo
                 FROM return_feedbacks WHERE knock_id = ?
                 """, (row, rowNumber) -> {
-            assertEquals("[\"PRICE\"]", row.getString("reasons"));
+            assertEquals("[\"PRICE_TOO_HIGH\"]", row.getString("reasons"));
             assertEquals("[15]", row.getString("incorrect_criterion_ids"));
             assertEquals(189000, row.getInt("returned_price"));
             assertEquals("Test memo", row.getString("memo"));
             return row.getInt("returned_price");
         }, KNOCK_ID);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"198000, 190000", "190000, 180000", "10001, 10000"})
+    void suggestsTheStrictlyLowerTenThousandWonBudgetWithoutChangingCriteria(int price, int suggestedBudget) {
+        jdbc.update("UPDATE products SET price = ? WHERE id = 1", price);
+        jdbc.update("INSERT INTO criteria_sets (user_id, category_id, budget_max) VALUES (7, 1, 210000)");
+
+        var response = service.returnKnock(USER_ID, KNOCK_ID,
+                List.of("PRICE_TOO_HIGH", "DESIGN_MISMATCH"), List.of(), null);
+
+        assertEquals(new KnockReturnResponse(KNOCK_ID, 1, 1, Knock.Status.RETURNED,
+                new BudgetSuggestion("Coats", price, suggestedBudget), null), response);
+        assertEquals(210000, jdbc.queryForObject(
+                "SELECT budget_max FROM criteria_sets WHERE user_id = 7 AND category_id = 1", Integer.class));
+    }
+
+    @Test
+    void returnsNoBudgetSuggestionWhenThereIsNoPositiveTenThousandWonAmountBelowThePrice() {
+        jdbc.update("UPDATE products SET price = 10000 WHERE id = 1");
+
+        assertNull(returnKnock(USER_ID).budgetSuggestion());
+        assertEquals("RETURNED", status());
+        assertEquals(1, feedbackCount());
+    }
+
+    @Test
+    void returnsTheFirstUndecidedKnockInTheSameNeedInListOrderEvenWithAnotherReason() {
+        jdbc.update("INSERT INTO categories (id, name, recommended_chips, classification_keywords)"
+                + " VALUES (2, 'Bags', '[]', '[]')");
+        jdbc.update("INSERT INTO needs (id, user_id, category_id, content, status) VALUES (2, 7, 2, 'Bag', 'OPEN')");
+        jdbc.update("""
+                INSERT INTO products (id, category_id, advertiser_id, name, price, summary, features, description)
+                VALUES (2, 2, 1, 'Bag', 120000, '', '[]', ''),
+                       (3, 1, 1, 'Coat 3', 120000, '', '[]', ''),
+                       (4, 1, 1, 'Coat 4', 120000, '', '[]', ''),
+                       (5, 1, 1, 'Coat 5', 120000, '', '[]', ''),
+                       (6, 1, 1, 'Coat 6', 120000, '', '[]', '')
+                """);
+        jdbc.update("""
+                INSERT INTO reviews (id, need_id, status, criteria_snapshot, started_at, created_at, completed_at,
+                                     applicant_count, passed_count, knock_count)
+                VALUES (12, 1, 'COMPLETED', '{}', '2026-12-22 03:02:00', '2026-12-22 03:02:00',
+                        '2026-12-22 03:02:10', 3, 3, 3),
+                       (13, 2, 'COMPLETED', '{}', '2026-12-22 03:03:00', '2026-12-22 03:03:00',
+                        '2026-12-22 03:03:10', 1, 1, 1)
+                """);
+        jdbc.update("""
+                UPDATE reviews SET created_at = '2026-12-22 03:00:00',
+                                   applicant_count = 2, passed_count = 2, knock_count = 2 WHERE id = 11
+                """);
+        jdbc.update("""
+                INSERT INTO knocks (id, review_id, need_id, user_id, product_id, status, checks,
+                                    fit_score, recommendation_reason, sort_order, opened_at, decided_at)
+                VALUES (102, 13, 2, 7, 2, 'WAITING', '[]', 90, '', 1, NULL, NULL),
+                       (103, 12, 1, 7, 3, 'ADMITTED', '[]', 90, '', 1, '2026-12-22 03:03:00', '2026-12-22 03:04:00'),
+                       (105, 12, 1, 7, 4, 'OPENED', '[]', 90, '', 2, '2026-12-22 03:03:00', NULL),
+                       (104, 12, 1, 7, 5, 'WAITING', '[]', 90, '', 3, NULL, NULL),
+                       (106, 11, 1, 7, 6, 'WAITING', '[]', 90, '', 2, NULL, NULL)
+                """);
+
+        var response = service.returnKnock(USER_ID, KNOCK_ID, List.of("DESIGN_MISMATCH"), List.of(), null);
+
+        assertEquals(new KnockReturnResponse(KNOCK_ID, 1, 1, Knock.Status.RETURNED, null, 105L), response);
+    }
+
+    @Test
+    void returnsNullsWhenSkippingFeedbackAndNoOtherKnockRemains() {
+        var response = service.returnKnock(USER_ID, KNOCK_ID, List.of(), List.of(), null);
+
+        assertEquals(new KnockReturnResponse(KNOCK_ID, 1, 1, Knock.Status.RETURNED, null, null), response);
+        assertEquals(1, feedbackCount());
     }
 
     @Test
@@ -159,8 +237,8 @@ class KnockReturnIntegrationTest {
         }
     }
 
-    private void returnKnock(long userId) {
-        service.returnKnock(userId, KNOCK_ID, List.of("PRICE"), List.of(), null);
+    private KnockReturnResponse returnKnock(long userId) {
+        return service.returnKnock(userId, KNOCK_ID, List.of("PRICE_TOO_HIGH"), List.of(), null);
     }
 
     private void assertUnchanged(String expectedStatus) {
