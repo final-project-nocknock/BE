@@ -13,6 +13,10 @@ import tarfile
 import tempfile
 import time
 
+SSM_EXECUTION_TIMEOUT_SECONDS = 2400
+SSM_WAIT_TIMEOUT_SECONDS = 2700
+AWS_CLI_TIMEOUT_SECONDS = 30
+
 FILES = {
     "compose.yaml": "compose.yaml",
     "compose.https.yaml": "compose.https.yaml",
@@ -64,19 +68,25 @@ def build_request(root, instance, image, region, revision):
         "InstanceIds": [instance],
         "Comment": "NOCK NOCK deploy " + revision,
         "TimeoutSeconds": 60,
-        "Parameters": {"commands": [command], "executionTimeout": ["1200"]},
+        "Parameters": {"commands": [command], "executionTimeout": [str(SSM_EXECUTION_TIMEOUT_SECONDS)]},
     }
 
 
 def run_aws(arguments, region):
-    return subprocess.run(
-        ["aws", "--region", region, "--no-cli-pager", *arguments],
-        text=True, capture_output=True, check=False,
-    )
+    try:
+        return subprocess.run(
+            ["aws", "--region", region, "--no-cli-pager",
+             "--cli-connect-timeout", "5", "--cli-read-timeout", "10", *arguments],
+            text=True, capture_output=True, check=False, timeout=AWS_CLI_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(
+            "AWS CLI timed out; inspect SSM command history before retrying"
+        ) from error
 
 
 def wait_for_command(command_id, instance, region):
-    deadline = time.monotonic() + 1500
+    deadline = time.monotonic() + SSM_WAIT_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         result = run_aws([
             "ssm", "get-command-invocation", "--command-id", command_id,
