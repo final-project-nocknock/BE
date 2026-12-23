@@ -1,6 +1,8 @@
 package com.nocknock.domain.review.repository;
 
 import com.nocknock.domain.review.dto.ReviewCandidate;
+import com.nocknock.domain.review.dto.ReviewPreference;
+import com.nocknock.domain.rule.entity.Rule;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -45,6 +47,24 @@ public class ReviewInputRepository {
                     row.getLong("id"), row.getLong("category_id"), row.getInt("price"), row.getString("name"),
                     blocked ? List.of() : readFeatures(row.getString("features")),
                     row.getString("description"), blocked);
+        }, userId, categoryId);
+    }
+
+    public List<ReviewPreference> findPreferences(long userId, long categoryId) {
+        return jdbcTemplate.query("""
+                SELECT r.rule_type, r.payload->>'$.memo' AS memo, p.features
+                FROM rules r
+                LEFT JOIN products p ON r.payload->>'$.productId' = CAST(p.id AS CHAR)
+                                    AND p.category_id = r.category_id
+                WHERE r.user_id = ? AND r.category_id = ? AND r.deleted_at IS NULL
+                  AND (r.rule_type = 'MEMO' OR
+                       (r.rule_type IN ('AVOID_DESIGN', 'SIMILAR_OWNED') AND p.id IS NOT NULL))
+                ORDER BY r.id
+                """, (row, index) -> {
+            var type = Rule.Type.valueOf(row.getString("rule_type"));
+            return new ReviewPreference(type,
+                    type == Rule.Type.MEMO ? List.of() : readFeatures(row.getString("features")),
+                    row.getString("memo"));
         }, userId, categoryId);
     }
 

@@ -249,6 +249,12 @@ class KnockReturnIntegrationTest {
                                COALESCE(payload->>'$.productId', payload->>'$.advertiserId', payload->>'$.memo'))
                         FROM rules WHERE user_id = 7 AND source_knock_id = 101 ORDER BY rule_type
                         """, String.class));
+        assertEquals(List.of("AVOID_DESIGN", "SIMILAR_OWNED", "MEMO"),
+                reviewInputRepository.findPreferences(USER_ID, 1L).stream()
+                        .map(preference -> preference.type().name()).toList());
+        assertEquals("Test memo", reviewInputRepository.findPreferences(USER_ID, 1L).getLast().memo());
+        assertTrue(reviewInputRepository.findPreferences(8L, 1L).isEmpty());
+        assertTrue(reviewInputRepository.findPreferences(USER_ID, 2L).isEmpty());
     }
 
     @Test

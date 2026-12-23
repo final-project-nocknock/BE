@@ -47,7 +47,7 @@ public class ReviewExecutionService {
             var input = inputService.load(reviewId);
             var snapshot = input.criteriaSnapshot();
             var result = reviewService.review(input.needContent(), input.categoryId(), snapshot.budgetMax(),
-                    snapshot.criteria(), input.products(), input.previouslyDeliveredProductIds());
+                    snapshot.criteria(), input.products(), input.previouslyDeliveredProductIds(), input.preferences());
             completionService.complete(input, result);
         } catch (RuntimeException exception) {
             if (exception instanceof CustomException customException

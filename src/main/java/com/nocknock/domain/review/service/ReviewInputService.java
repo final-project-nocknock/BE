@@ -3,6 +3,7 @@ package com.nocknock.domain.review.service;
 import com.nocknock.domain.knock.repository.KnockRepository;
 import com.nocknock.domain.review.dto.ReviewCandidate;
 import com.nocknock.domain.review.dto.ReviewCriteriaSnapshot;
+import com.nocknock.domain.review.dto.ReviewPreference;
 import com.nocknock.domain.review.entity.Review;
 import com.nocknock.domain.review.exception.ReviewErrorCode;
 import com.nocknock.domain.review.repository.ReviewInputRepository;
@@ -44,7 +45,8 @@ public class ReviewInputService {
                 need.content(),
                 review.getCriteriaSnapshot(),
                 inputRepository.findProducts(need.categoryId(), need.userId()),
-                knockRepository.findDeliveredProductIds(need.userId())
+                knockRepository.findDeliveredProductIds(need.userId()),
+                inputRepository.findPreferences(need.userId(), need.categoryId())
         );
     }
 
@@ -56,11 +58,20 @@ public class ReviewInputService {
             String needContent,
             ReviewCriteriaSnapshot criteriaSnapshot,
             List<ReviewCandidate> products,
-            Set<Long> previouslyDeliveredProductIds
+            Set<Long> previouslyDeliveredProductIds,
+            List<ReviewPreference> preferences
     ) {
+        public ReviewInput(long reviewId, long needId, long userId, long categoryId, String needContent,
+                           ReviewCriteriaSnapshot criteriaSnapshot, List<ReviewCandidate> products,
+                           Set<Long> previouslyDeliveredProductIds) {
+            this(reviewId, needId, userId, categoryId, needContent, criteriaSnapshot, products,
+                    previouslyDeliveredProductIds, List.of());
+        }
+
         public ReviewInput {
             products = List.copyOf(products);
             previouslyDeliveredProductIds = Set.copyOf(previouslyDeliveredProductIds);
+            preferences = List.copyOf(preferences);
         }
     }
 }
