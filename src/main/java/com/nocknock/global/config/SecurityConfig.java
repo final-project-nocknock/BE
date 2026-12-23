@@ -93,6 +93,10 @@ public class SecurityConfig {
                                         "/api/v1/knocks/{knockId}/admit"
                                 ),
                                 paths.matcher(
+                                        HttpMethod.POST,
+                                        "/api/v1/knocks/{knockId}/return"
+                                ),
+                                paths.matcher(
                                         HttpMethod.PATCH,
                                         "/api/v1/users/me/onboarding"
                                 ),
