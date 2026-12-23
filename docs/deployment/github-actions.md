@@ -85,6 +85,18 @@ AWS 접속, 실제 EC2 변경, 기존 로컬 DB 변경은 하지 않는다.
 - SIGKILL, 서버 전원 장애, 디스크 장애 등은 스크립트가 복원을 완료하지 못할 수 있다.
 - 서버의 `.env`, 인증서, DB 데이터는 백업 대상이며 이미지 롤백이 DB 백업을 대신하지 않는다.
 
+## DB 백업·복원
+
+백업 생성, 서버 외부 보관, 별도 MySQL 복원 검증과 장애 시 복구 절차는
+[DB 백업·복원 안내](database-backup.md)를 따른다.
+
+EC2 백업을 Mac으로 복사하고 별도 MySQL 8.4에 복원하여
+테이블 12개, 품목 4개, 추천 칩 22개, 판별 키워드 15개와
+회원·인증 토큰 레코드 개수를 확인했다.
+
+정기 자동 백업은 아직 구성하지 않았다.
+앱 이미지·설정 복원과 DB 데이터 복구는 별개의 작업이다.
+
 ## 공식 문서
 
 - [GitHub OIDC와 AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
