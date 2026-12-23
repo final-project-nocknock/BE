@@ -4,6 +4,9 @@ on:
   pull_request:
     branches: [develop, main]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,9 +16,14 @@ jobs:
 
       - uses: actions/setup-java@v4
         with:
-          java-version: "21"
-          distribution: "temurin"
-          cache: "gradle"
+          java-version: '21'
+          distribution: temurin
+          cache: gradle
+
+      - name: Test deployment scripts
+        run: |
+          bash -n scripts/deploy.sh
+          python3 -B -m unittest discover -s scripts/tests -v
 
       - run: chmod +x gradlew
 
