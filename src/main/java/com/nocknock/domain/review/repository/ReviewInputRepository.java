@@ -27,20 +27,25 @@ public class ReviewInputRepository {
         ), needId).stream().findFirst();
     }
 
-    public List<ReviewCandidate> findProducts(long categoryId) {
+    public List<ReviewCandidate> findProducts(long categoryId, long userId) {
         return jdbcTemplate.query("""
-                SELECT id, category_id, price, name, features, description
-                FROM products
-                WHERE category_id = ?
-                ORDER BY id
-                """, (row, rowNumber) -> new ReviewCandidate(
-                row.getLong("id"),
-                row.getLong("category_id"),
-                row.getInt("price"),
-                row.getString("name"),
-                readFeatures(row.getString("features")),
-                row.getString("description")
-        ), categoryId);
+                SELECT p.id, p.category_id, p.price, p.name, p.features, p.description,
+                       EXISTS (
+                           SELECT 1 FROM rules r
+                           WHERE r.user_id = ? AND r.category_id IS NULL
+                             AND r.rule_type = 'BLOCK_ADVERTISER' AND r.deleted_at IS NULL
+                             AND r.payload->>'$.advertiserId' = CAST(p.advertiser_id AS CHAR)
+                       ) AS blocked_advertiser
+                FROM products p
+                WHERE p.category_id = ?
+                ORDER BY p.id
+                """, (row, rowNumber) -> {
+            boolean blocked = row.getBoolean("blocked_advertiser");
+            return new ReviewCandidate(
+                    row.getLong("id"), row.getLong("category_id"), row.getInt("price"), row.getString("name"),
+                    blocked ? List.of() : readFeatures(row.getString("features")),
+                    row.getString("description"), blocked);
+        }, userId, categoryId);
     }
 
     private List<String> readFeatures(String json) {

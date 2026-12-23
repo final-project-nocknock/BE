@@ -4,6 +4,7 @@ import com.nocknock.domain.knock.dto.response.KnockReturnResponse;
 import com.nocknock.domain.knock.dto.response.KnockReturnResponse.BudgetSuggestion;
 import com.nocknock.domain.knock.entity.Knock;
 import com.nocknock.domain.knock.exception.KnockErrorCode;
+import com.nocknock.domain.review.repository.ReviewInputRepository;
 import com.nocknock.global.exception.CustomException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,8 +33,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 @Testcontainers
@@ -68,6 +71,9 @@ class KnockReturnIntegrationTest {
 
     @Autowired
     private KnockReturnService service;
+
+    @Autowired
+    private ReviewInputRepository reviewInputRepository;
 
     @MockitoBean
     private Clock clock;
@@ -293,6 +299,24 @@ class KnockReturnIntegrationTest {
         } finally {
             jdbc.execute("DROP TRIGGER reject_rule_insert");
         }
+    }
+
+    @Test
+    void readsActiveAdvertiserBlocksAcrossCategoriesForTheOwnerOnly() {
+        service.returnKnock(USER_ID, KNOCK_ID, List.of("UNWANTED_BRAND"), List.of(), null);
+        jdbc.update("INSERT INTO categories (id, name, recommended_chips, classification_keywords)"
+                + " VALUES (2, 'Bags', '[]', '[]')");
+        jdbc.update("""
+                INSERT INTO products (id, category_id, advertiser_id, name, price, summary, features, description)
+                VALUES (2, 2, 1, 'Bag', 120000, '', '[]', '')
+                """);
+
+        assertTrue(reviewInputRepository.findProducts(1L, USER_ID).getFirst().blockedAdvertiser());
+        assertTrue(reviewInputRepository.findProducts(2L, USER_ID).getFirst().blockedAdvertiser());
+        assertFalse(reviewInputRepository.findProducts(2L, 8L).getFirst().blockedAdvertiser());
+
+        jdbc.update("UPDATE rules SET deleted_at = '2026-12-22 04:00:00'");
+        assertFalse(reviewInputRepository.findProducts(2L, USER_ID).getFirst().blockedAdvertiser());
     }
 
     @Test

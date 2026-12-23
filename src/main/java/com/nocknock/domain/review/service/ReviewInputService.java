@@ -43,7 +43,7 @@ public class ReviewInputService {
                 need.categoryId(),
                 need.content(),
                 review.getCriteriaSnapshot(),
-                inputRepository.findProducts(need.categoryId()),
+                inputRepository.findProducts(need.categoryId(), need.userId()),
                 knockRepository.findDeliveredProductIds(need.userId())
         );
     }
