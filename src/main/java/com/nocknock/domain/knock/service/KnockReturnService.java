@@ -10,6 +10,7 @@ import com.nocknock.domain.knock.repository.KnockQueryRepository;
 import com.nocknock.domain.knock.repository.KnockRepository;
 import com.nocknock.domain.knock.repository.ReturnFeedbackRepository;
 import com.nocknock.domain.review.repository.ReviewRequestRepository;
+import com.nocknock.domain.rule.service.ReturnRuleService;
 import com.nocknock.global.exception.CustomException;
 import com.nocknock.global.exception.GlobalErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,7 @@ public class KnockReturnService {
     private final KnockQueryRepository knockQueryRepository;
     private final ReturnFeedbackRepository returnFeedbackRepository;
     private final CategoryRepository categoryRepository;
+    private final ReturnRuleService returnRuleService;
     private final Clock clock;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -52,12 +54,14 @@ public class KnockReturnService {
         }
 
         knock.returnToSender(LocalDateTime.now(clock));
-        int productPrice = knockQueryRepository.findProductPrice(knock.getProductId())
+        var product = knockQueryRepository.findReturnProduct(knock.getProductId())
                 .orElseThrow(() -> new CustomException(GlobalErrorCode.INTERNAL_SERVER_ERROR));
-        returnFeedbackRepository.save(new ReturnFeedback(knockId, reasons, incorrectCriterionIds, productPrice, memo));
+        returnFeedbackRepository.save(new ReturnFeedback(knockId, reasons, incorrectCriterionIds, product.price(), memo));
+        returnRuleService.createRules(userId, need.categoryId(), knockId, knock.getProductId(), product.advertiserId(),
+                reasons, memo);
 
         var budgetSuggestion = reasons.contains(ReturnReason.PRICE_TOO_HIGH.name())
-                ? suggestBudget(need.categoryId(), productPrice)
+                ? suggestBudget(need.categoryId(), product.price())
                 : null;
         var nextKnockId = knockQueryRepository.findNextUndecidedKnockId(userId, needId, knockId).orElse(null);
         return new KnockReturnResponse(knockId, needId, need.categoryId(), knock.getStatus(), budgetSuggestion, nextKnockId);

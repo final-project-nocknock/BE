@@ -1,8 +1,11 @@
 package com.nocknock.domain.review.service;
 
 import com.nocknock.domain.review.client.GeminiReviewClient;
+import com.nocknock.domain.review.dto.CriterionCheck;
 import com.nocknock.domain.review.dto.ReviewCandidate;
 import com.nocknock.domain.review.dto.ReviewCriterion;
+import com.nocknock.domain.review.dto.ReviewPreference;
+import com.nocknock.domain.rule.entity.Rule;
 import com.nocknock.domain.review.exception.InvalidReviewResponseException;
 import org.junit.jupiter.api.Test;
 
@@ -28,6 +31,28 @@ class ProductReviewServiceTest {
     private final GeminiReviewClient client = mock(GeminiReviewClient.class);
     private final ProductReviewService service =
             new ProductReviewService(new ReviewCandidateFilter(), client, new ReviewDecisionService());
+
+    @Test
+    void changesOnlyFitScoreWhenPreferencesArePresent() {
+        var product = new ReviewCandidate(1L, 1L, 198_000, "Coat", List.of("Material: Wool"), "");
+        var products = List.of(product);
+        var criteria = List.of(new ReviewCriterion(31L, ReviewCriterion.Type.MUST_HAVE, "Cotton"));
+        var fail = new CriterionCheck(31L, CriterionCheck.Result.FAIL, "Material: Wool");
+        var preferences = List.of(new ReviewPreference(Rule.Type.MEMO, List.of(), "Prefer short coats"));
+        when(client.assess(eq(NEED), eq(criteria), eq(products), any()))
+                .thenReturn(List.of(new GeminiReviewClient.Assessment(1L, List.of(fail), 85, "Material: Wool")));
+        when(client.score(eq(NEED), eq(products), eq(preferences), any()))
+                .thenReturn(List.of(new GeminiReviewClient.Assessment(1L, List.of(), 65, "ignored")));
+
+        var baseline = service.review(NEED, 1L, 210_000, criteria, products, Set.of()).products().getFirst();
+        var result = service.review(NEED, 1L, 210_000, criteria, products, Set.of(), preferences).products().getFirst();
+
+        assertEquals(65, result.fitScore());
+        assertEquals(baseline.checks(), result.checks());
+        assertEquals(baseline.passed(), result.passed());
+        assertEquals(baseline.reason(), result.reason());
+        verify(client).score(eq(NEED), eq(products), eq(preferences), any());
+    }
 
     @Test
     void retriesOnlyTheBatchWithMissingProductResults() {
