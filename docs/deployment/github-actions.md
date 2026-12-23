@@ -130,6 +130,20 @@ EC2 백업을 Mac으로 복사하고 별도 MySQL 8.4에 복원하여
 - 시간 초과·상태 조회 실패 후에는 SSM command ID와 EC2 상태를 확인하고 재실행한다.
 - 실제 SSM 실행 및 장애 시 복원 검증은 별도로 진행한다.
 
+## 롤백 및 복구 보류
+
+상세 동작과 수동 복구 절차는
+[롤백·복구 안내](rollback-recovery.md)를 따른다.
+
+- 중지된 앱과 Caddy도 조회하여 이전 이미지를 확인한다.
+- 후보 다운로드 전에 실제 Caddy 이미지 ID를 복구용 로컬 태그로 보존한다.
+- 롤백 후 앱·Caddy의 실제 이미지 ID, 실행 상태와 HTTPS를 확인한다.
+- 설정 변경 전에 복구 표시를 생성한다.
+- 복원 실패 시 표시와 백업·복구 이미지를 유지하고 다음 배포를 차단한다.
+- Caddy 다운로드가 완료되지 않은 경우에도 서버 확인 전 재배포를 보류한다.
+- 복구 표시나 보호 폴더를 임의로 삭제해 차단을 우회하지 않는다.
+- 실제 EC2 배포 및 실패 후 복구 검증은 별도로 진행한다.
+
 ## 공식 문서
 
 - [GitHub OIDC와 AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)

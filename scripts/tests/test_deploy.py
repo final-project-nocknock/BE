@@ -32,6 +32,28 @@ args = sys.argv[1:]
 with open(os.environ['FAKE_LOG'], 'a') as log:
     log.write(json.dumps([name, args, os.environ.get('APP_IMAGE', '')]) + '\n')
 new = os.environ.get('APP_IMAGE', '').startswith('123456789012.dkr.ecr.')
+state_path = Path(os.environ['FAKE_STATE'])
+old_app_id = 'sha256:' + '1' * 64
+new_app_id = 'sha256:' + '2' * 64
+old_caddy_id = 'sha256:' + '3' * 64
+new_caddy_id = 'sha256:' + '4' * 64
+old_caddy_ref = os.environ.get('FAKE_OLD_CADDY_REF', 'caddy:2.11.9-alpine')
+new_caddy_ref = os.environ.get('FAKE_CANDIDATE_CADDY_REF', old_caddy_ref)
+if state_path.exists():
+    state = json.loads(state_path.read_text())
+else:
+    state = {
+        'images': {os.environ['OLD_IMAGE']: old_app_id, old_caddy_ref: old_caddy_id,
+                   old_app_id: old_app_id, old_caddy_id: old_caddy_id},
+        'app': {'reference': os.environ['OLD_IMAGE'], 'image_id': old_app_id,
+                'running': not bool(os.environ.get('STOPPED_APP'))},
+        'caddy': {'reference': old_caddy_ref, 'image_id': old_caddy_id, 'running': True},
+        'marker_seen_on_up': [],
+    }
+
+def save():
+    state_path.write_text(json.dumps(state))
+
 if name == 'timeout':
     command = args[3:]
     if os.environ.get('FAIL_PREPARATION_TIMEOUT') and command[:2] == ['docker', 'pull']:
@@ -50,23 +72,71 @@ elif name == 'docker':
     if args[:1] == ['login']:
         sys.stdin.read()
     elif args[:1] == ['inspect']:
-        print(os.environ['OLD_IMAGE'])
+        service = 'caddy' if args[-1] == 'existing-caddy-container' else 'app'
+        field = args[args.index('--format') + 1]
+        current = state[service]
+        if field == '{{.Config.Image}}':
+            print(current['reference'])
+        elif field == '{{.Image}}':
+            print(current['image_id'])
+        elif field == '{{.State.Running}}':
+            print('true' if current['running'] else 'false')
+        else:
+            sys.exit(45)
+    elif args[:2] == ['image', 'inspect']:
+        if args[-1] not in state['images']:
+            sys.exit(46)
+    elif args[:2] == ['image', 'tag']:
+        source, target = args[-2:]
+        if source.startswith('nocknock-caddy-recovery:') and os.environ.get('FAIL_CADDY_RETAG'):
+            sys.exit(47)
+        if source not in state['images']:
+            sys.exit(48)
+        state['images'][target] = state['images'][source]
+        save()
+    elif args[:2] == ['image', 'rm']:
+        state['images'].pop(args[-1], None)
+        save()
+    elif args[:1] == ['pull']:
+        state['images'][args[-1]] = new_app_id
+        state['images'][new_app_id] = new_app_id
+        save()
     elif args[:1] == ['compose']:
         if 'ps' in args:
-            print('existing-app-container')
+            service = args[-1]
+            missing = service == 'app' and os.environ.get('MISSING_APP')
+            if not missing and (state[service]['running'] or '-a' in args):
+                print('existing-' + service + '-container')
         if 'config' in args and '--format' in args:
             candidate = any('/release/' in item for item in args)
             key = 'FAKE_CANDIDATE_DOMAIN' if candidate else 'FAKE_OLD_DOMAIN'
             domain = os.environ.get(key, 'nock-nock.duckdns.org')
             print(json.dumps({'services': {'caddy': {'environment': {'API_DOMAIN': domain}}},
                               'private_test_value': 'must-not-appear-in-output'}))
+        if 'pull' in args and args[-1] == 'caddy':
+            if os.environ.get('FAIL_CADDY_PULL'):
+                sys.exit(124)
+            if '@sha256:' not in new_caddy_ref or new_caddy_ref not in state['images']:
+                state['images'][new_caddy_ref] = new_caddy_id
+                state['images'][new_caddy_id] = new_caddy_id
+            save()
         if 'validate' in args and os.environ.get('FAIL_VALIDATION'):
             sys.exit(32)
         if 'up' in args:
+            marker = Path(os.environ['DEPLOY_DIR']) / '.deployment-recovery-required'
+            state['marker_seen_on_up'].append(marker.exists())
+            save()
             if os.environ.get('FAIL_ALL_UP'):
                 sys.exit(33)
             if new and os.environ.get('FAIL_NEW_UP'):
                 sys.exit(34)
+            service = args[-1]
+            reference = os.environ.get('APP_IMAGE', os.environ['OLD_IMAGE']) if service == 'app' else (new_caddy_ref if new else old_caddy_ref)
+            image_id = state['images'][reference]
+            if service == 'caddy' and not new and os.environ.get('WRONG_RESTORED_CADDY_ID'):
+                image_id = new_caddy_id
+            state[service] = {'reference': reference, 'image_id': image_id, 'running': True}
+            save()
 elif name == 'curl':
     local = '--resolve' in args
     failure = (os.environ.get('FAIL_HEALTH')
@@ -103,6 +173,7 @@ class DeploymentTests(unittest.TestCase):
         self.environment = dict(os.environ,
             PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
             DEPLOY_DIR=str(self.base), FAKE_LOG=str(self.folder / "calls.jsonl"),
+            FAKE_STATE=str(self.folder / "docker-state.json"),
             OLD_IMAGE=OLD_IMAGE, DEPLOY_HEALTH_ATTEMPTS="1", DEPLOY_HEALTH_INTERVAL="0")
         self.environment.pop("APP_IMAGE", None)
 
@@ -112,9 +183,8 @@ class DeploymentTests(unittest.TestCase):
             env=dict(self.environment, **flags), text=True, capture_output=True, timeout=30)
         self.assertNotIn(self.secret, result.stdout + result.stderr)
         self.assertNotIn("must-not-appear-in-output", result.stdout + result.stderr)
-        if flags.get("FAIL_ALL_UP"):
-            self.assertEqual(len(list(self.base.glob(".rollback.*"))), 1)
-        else:
+        marker = self.base / ".deployment-recovery-required"
+        if not (marker.exists() or marker.is_symlink()) and not flags.get("LEGACY_BACKUP"):
             self.assertFalse(list(self.base.glob(".rollback.*")))
         self.assertFalse(list(self.base.glob(".docker-login.*")))
         self.assertFalse(list(self.base.glob(".env-deploy-*")))
@@ -255,6 +325,141 @@ class DeploymentTests(unittest.TestCase):
                             for args in wrappers))
         self.assertTrue(any(name == "flock" and args == ["-w", "60", "9"]
                             for name, args, _ in calls))
+
+
+    def state(self):
+        return json.loads((self.folder / "docker-state.json").read_text())
+
+    def test_stopped_app_can_be_found_and_deployed(self):
+        result = self.execute(STOPPED_APP="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.state()["app"]["running"])
+        calls = [args for name, args, _ in self.calls() if name == "docker" and "ps" in args]
+        self.assertTrue(any(args[-1] == "app" and "-a" in args for args in calls))
+
+    def test_missing_app_stops_before_image_pull(self):
+        result = self.execute(MISSING_APP="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_old_configuration()
+        self.assertFalse(any(name == "aws" for name, _, _ in self.calls()))
+
+    def test_caddy_image_is_pinned_before_pull_and_restored_by_id(self):
+        result = self.execute(FAIL_HEALTH="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Rollback succeeded", result.stderr)
+        state = self.state()
+        self.assertEqual(state["caddy"]["image_id"], "sha256:" + "3" * 64)
+        self.assertEqual(state["images"]["caddy:2.11.9-alpine"], "sha256:" + "3" * 64)
+        calls = self.calls()
+        pin = next(i for i, (name, args, _) in enumerate(calls)
+                   if name == "docker" and args[:2] == ["image", "tag"]
+                   and args[-1].startswith("nocknock-caddy-recovery:"))
+        pull = next(i for i, (name, args, _) in enumerate(calls)
+                    if name == "docker" and "compose" in args and "pull" in args)
+        self.assertLess(pin, pull)
+
+    def test_marker_exists_before_apply_and_is_removed_on_success(self):
+        result = self.execute()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.base / ".deployment-recovery-required").exists())
+        self.assertTrue(self.state()["marker_seen_on_up"])
+        self.assertTrue(all(self.state()["marker_seen_on_up"]))
+        self.assertFalse(any(ref.startswith("nocknock-caddy-recovery:")
+                             for ref in self.state()["images"]))
+
+    def test_failed_rollback_retains_marker_and_caddy_image(self):
+        result = self.execute(FAIL_ALL_UP="1")
+        self.assertNotEqual(result.returncode, 0)
+        marker = self.base / ".deployment-recovery-required"
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+        text = marker.read_text()
+        self.assertNotIn(self.secret, text)
+        data = json.loads(text)
+        self.assertTrue(Path(data["backup_directory"]).is_dir())
+        self.assertEqual(self.state()["images"][data["caddy_recovery_reference"]],
+                         "sha256:" + "3" * 64)
+
+    def test_next_deployment_is_blocked_after_failed_rollback(self):
+        first = self.execute(FAIL_ALL_UP="1")
+        self.assertNotEqual(first.returncode, 0)
+        marker = self.base / ".deployment-recovery-required"
+        original = marker.read_bytes()
+        before = len(self.calls())
+        second = self.execute()
+        self.assertEqual(second.returncode, 3)
+        self.assertIn("RECOVERY REQUIRED", second.stderr)
+        self.assertEqual(marker.read_bytes(), original)
+        for name, _, _ in self.calls()[before:]:
+            self.assertNotIn(name, ("aws", "docker"))
+
+    def test_old_recovery_directory_also_blocks_deployment(self):
+        directory = self.base / ".rollback.legacy"
+        directory.mkdir()
+        (directory / "evidence").write_text("keep")
+        result = self.execute(LEGACY_BACKUP="1")
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual((directory / "evidence").read_text(), "keep")
+        self.assertFalse(any(name in ("aws", "docker") for name, _, _ in self.calls()))
+
+    def test_marker_symlink_blocks_deployment_without_following_it(self):
+        target = self.folder / "evidence"
+        target.write_text("keep")
+        (self.base / ".deployment-recovery-required").symlink_to(target)
+        result = self.execute()
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(target.read_text(), "keep")
+
+    def test_wrong_restored_caddy_id_is_not_reported_as_success(self):
+        result = self.execute(FAIL_HEALTH="1", WRONG_RESTORED_CADDY_ID="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ROLLBACK FAILED", result.stderr)
+        self.assertNotIn("Rollback succeeded", result.stderr)
+        self.assertTrue((self.base / ".deployment-recovery-required").exists())
+
+    def test_caddy_retag_failure_keeps_recovery_block(self):
+        result = self.execute(FAIL_NEW_UP="1", FAIL_CADDY_RETAG="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ROLLBACK FAILED", result.stderr)
+        self.assertTrue((self.base / ".deployment-recovery-required").exists())
+
+    def test_digest_reference_is_not_used_as_tag_target(self):
+        reference = "caddy@sha256:" + "c" * 64
+        result = self.execute(FAIL_NEW_UP="1", FAKE_OLD_CADDY_REF=reference)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Rollback succeeded", result.stderr)
+        for name, args, _ in self.calls():
+            if name == "docker" and args[:2] == ["image", "tag"]:
+                self.assertNotEqual(args[-1], reference)
+
+
+    def test_validation_failure_restores_caddy_cached_tag(self):
+        result = self.execute(FAIL_VALIDATION="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_old_configuration()
+        state = self.state()
+        self.assertEqual(state["images"]["caddy:2.11.9-alpine"], "sha256:" + "3" * 64)
+        self.assertFalse((self.base / ".deployment-recovery-required").exists())
+        self.assertFalse(any(ref.startswith("nocknock-caddy-recovery:")
+                             for ref in state["images"]))
+
+    def test_preparation_cache_restore_failure_preserves_recovery_block(self):
+        result = self.execute(FAIL_VALIDATION="1", FAIL_CADDY_RETAG="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("RECOVERY REQUIRED", result.stderr)
+        self.assertTrue((self.base / ".deployment-recovery-required").exists())
+        self.assertEqual(len(list(self.base.glob(".rollback.*"))), 1)
+
+    def test_incomplete_caddy_pull_requires_manual_check_before_retry(self):
+        result = self.execute(FAIL_CADDY_PULL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("RECOVERY REQUIRED", result.stderr)
+        self.assert_old_configuration()
+        self.assertTrue((self.base / ".deployment-recovery-required").exists())
+        before = len(self.calls())
+        second = self.execute()
+        self.assertEqual(second.returncode, 3)
+        self.assertFalse(any(name in ("aws", "docker")
+                             for name, _, _ in self.calls()[before:]))
 
 
 class PayloadTests(unittest.TestCase):
