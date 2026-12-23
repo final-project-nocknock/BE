@@ -11,7 +11,9 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
+import java.sql.Connection;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -418,7 +420,69 @@ class ProductSeedIntegrationTest {
         );
     }
 
+    @Test
+    void rollsBackWhenSeedCountVerificationFails() {
+        // 상품 6번을 106번으로 저장하게 만들어,
+        // 원본 시드의 최종 개수 검증에서 불일치가 발생하도록 한다.
+        jdbcTemplate.execute("""
+            CREATE TRIGGER fail_product_seed_test
+            BEFORE INSERT ON products
+            FOR EACH ROW
+            SET NEW.id = IF(NEW.id = 6, 106, NEW.id)
+            """);
+
+        DatabaseState before = databaseState();
+
+        Exception exception = assertThrows(
+                Exception.class,
+                this::executeSeed
+        );
+
+        assertTrue(
+                rootMessage(exception).contains(
+                        "Product seed count verification failed"
+                )
+        );
+
+        assertEquals(before, databaseState());
+        assertEquals(0L, count("advertisers"));
+        assertEquals(0L, count("products"));
+        assertEquals(4L, count("categories"));
+    }
+
     private void executeSeed() throws Exception {
+        try (var connection = dataSource.getConnection()) {
+            // 같은 물리 연결에서 조회한다.
+            // suppressClose=true이므로 JdbcTemplate이 연결을 닫지 않는다.
+            var sessionDataSource = new SingleConnectionDataSource(
+                    connection,
+                    true
+            );
+            var sessionJdbcTemplate = new JdbcTemplate(sessionDataSource);
+
+            DatabaseState before = databaseState(sessionJdbcTemplate);
+
+            try {
+                executeSeed(connection);
+            } catch (RuntimeException exception) {
+                // 연결을 닫기 전에 확인해야 시드의 ROLLBACK을 검증할 수 있다.
+                assertEquals(
+                        before,
+                        databaseState(sessionJdbcTemplate),
+                        "오류 발생 시 연결 종료 전에 기존 데이터로 롤백되어야 합니다."
+                );
+
+                assertSeedLockReleased();
+
+                throw exception;
+            }
+
+            // 성공한 경우에도 연결을 닫기 전에 잠금 해제를 검증한다.
+            assertSeedLockReleased();
+        }
+    }
+
+    private void executeSeed(Connection connection) throws Exception {
         var resource = new ClassPathResource(
                 "db/05_products_advertisers_seed.sql"
         );
@@ -446,26 +510,43 @@ class ProductSeedIntegrationTest {
                 StandardCharsets.UTF_8
         );
 
-        try (var connection = dataSource.getConnection()) {
-            ScriptUtils.executeSqlScript(
-                    connection,
-                    encodedResource,
-                    false,
-                    false,
-                    "--",
-                    "$$",
-                    "/*",
-                    "*/"
-            );
-        }
+        // 이 메서드에서는 전달받은 연결을 닫지 않는다.
+        ScriptUtils.executeSqlScript(
+                connection,
+                encodedResource,
+                false,
+                false,
+                "--",
+                "$$",
+                "/*",
+                "*/"
+        );
+    }
+
+    private void assertSeedLockReleased() {
+        // DriverManagerDataSource는 별도의 연결을 생성한다.
+        // 시드 실행 연결이 아직 열린 상태에서 잠금 소유자가 없는지 확인한다.
+        Long ownerConnectionId = jdbcTemplate.queryForObject(
+                "SELECT IS_USED_LOCK('nocknock_product_seed_v1')",
+                Long.class
+        );
+
+        assertNull(
+                ownerConnectionId,
+                "시드 실행 연결을 닫기 전에 명명된 잠금이 해제되어야 합니다."
+        );
     }
 
     private DatabaseState databaseState() {
+        return databaseState(jdbcTemplate);
+    }
+
+    private DatabaseState databaseState(JdbcTemplate template) {
         return new DatabaseState(
-                jdbcTemplate.queryForList(
+                template.queryForList(
                         "SELECT * FROM advertisers ORDER BY id"
                 ),
-                jdbcTemplate.queryForList(
+                template.queryForList(
                         "SELECT * FROM products ORDER BY id"
                 )
         );
