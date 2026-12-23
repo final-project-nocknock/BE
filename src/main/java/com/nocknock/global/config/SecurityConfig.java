@@ -99,6 +99,10 @@ public class SecurityConfig {
                                 paths.matcher(
                                         HttpMethod.PATCH,
                                         "/api/v1/users/me/onboarding"
+                                ),
+                                paths.matcher(
+                                        HttpMethod.PUT,
+                                        "/api/v1/criteria/{categoryId}"
                                 )
                         ))
                 .sessionManagement(session -> session

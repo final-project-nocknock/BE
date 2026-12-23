@@ -48,3 +48,8 @@ src/main/resources/application-local.yml
 ### OS ###
 .DS_Store
 Thumbs.db
+
+### Database Backups ###
+/backups/
+*.sql.gz
+*.sql.gz.sha256
