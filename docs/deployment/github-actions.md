@@ -97,6 +97,22 @@ EC2 백업을 Mac으로 복사하고 별도 MySQL 8.4에 복원하여
 정기 자동 백업은 아직 구성하지 않았다.
 앱 이미지·설정 복원과 DB 데이터 복구는 별개의 작업이다.
 
+## 중간 점검 배포 범위
+
+- Gemini 환경 변수 전달 및 실제 심사 연동 검증은 후속 배포에서 진행한다.
+- Gemini 기반 상품 심사는 현재 프론트 연동 가능 범위에서 제외한다.
+- 후속 작업에서 Compose에 GEMINI_API_KEY와 선택적 모델 설정을 전달하고,
+  서버 환경 변수를 설정한 뒤 재배포하여 실제 심사를 검증한다.
+- 키와 비밀번호는 Git 또는 PR 본문에 기록하지 않는다.
+
+## CORS 설정
+
+- Compose 실행 시 CORS_ALLOWED_ORIGINS를 명시해야 한다.
+- 값이 누락되거나 비어 있으면 Compose 설정 검사를 실패 처리한다.
+- 현재 프론트 개발 Origin은 http://localhost:5173이다.
+- 프론트 배포 주소가 정해지면 해당 Origin을 명시적으로 추가한다.
+- 배포 후 실제 Origin으로 preflight 요청을 보내 허용 여부를 확인한다.
+
 ## 공식 문서
 
 - [GitHub OIDC와 AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
