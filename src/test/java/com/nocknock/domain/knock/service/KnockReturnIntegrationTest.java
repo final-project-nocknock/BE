@@ -27,6 +27,9 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -74,6 +77,7 @@ class KnockReturnIntegrationTest {
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
         when(clock.instant()).thenReturn(NOW);
 
+        jdbc.update("DELETE FROM rules");
         jdbc.update("DELETE FROM return_feedbacks");
         jdbc.update("DELETE FROM knocks");
         jdbc.update("DELETE FROM reviews");
@@ -117,6 +121,7 @@ class KnockReturnIntegrationTest {
         assertEquals("RETURNED", status());
         assertEquals(LocalDateTime.ofInstant(NOW, ZoneOffset.UTC), decidedAt());
         assertEquals(1, feedbackCount());
+        assertEquals(0, ruleCount());
         jdbc.queryForObject("""
                 SELECT reasons, incorrect_criterion_ids, returned_price, memo
                 FROM return_feedbacks WHERE knock_id = ?
@@ -225,14 +230,82 @@ class KnockReturnIntegrationTest {
     }
 
     @Test
+    void savesRulesWithTheExpectedScopesAndPayloads() {
+        service.returnKnock(USER_ID, KNOCK_ID,
+                List.of("UNWANTED_BRAND", "DESIGN_MISMATCH", "SIMILAR_OWNED", "OTHER", "CONDITION_MISMATCH"),
+                List.of(), "Test memo");
+
+        assertEquals("RETURNED", status());
+        assertEquals(1, feedbackCount());
+        assertEquals(List.of("AVOID_DESIGN:1:1", "BLOCK_ADVERTISER:all:1", "MEMO:1:Test memo", "SIMILAR_OWNED:1:1"),
+                jdbc.queryForList("""
+                        SELECT CONCAT(rule_type, ':', COALESCE(category_id, 'all'), ':',
+                               COALESCE(payload->>'$.productId', payload->>'$.advertiserId', payload->>'$.memo'))
+                        FROM rules WHERE user_id = 7 AND source_knock_id = 101 ORDER BY rule_type
+                        """, String.class));
+    }
+
+    @Test
+    void createsOnlyOneActiveBrandBlockForConcurrentReturnsFromDifferentNeeds() throws Exception {
+        jdbc.update("INSERT INTO categories (id, name, recommended_chips, classification_keywords)"
+                + " VALUES (2, 'Bags', '[]', '[]')");
+        jdbc.update("INSERT INTO needs (id, user_id, category_id, content, status) VALUES (2, 7, 2, 'Bag', 'OPEN')");
+        jdbc.update("""
+                INSERT INTO products (id, category_id, advertiser_id, name, price, summary, features, description)
+                VALUES (2, 2, 1, 'Bag', 120000, '', '[]', '')
+                """);
+        jdbc.update("""
+                INSERT INTO reviews (id, need_id, status, criteria_snapshot, started_at, completed_at,
+                                     applicant_count, passed_count, knock_count)
+                VALUES (12, 2, 'COMPLETED', '{}', '2026-12-22 03:00:00', '2026-12-22 03:00:10', 1, 1, 1)
+                """);
+        jdbc.update("""
+                INSERT INTO knocks (id, review_id, need_id, user_id, product_id, status, checks,
+                                    fit_score, recommendation_reason, sort_order, opened_at)
+                VALUES (102, 12, 2, 7, 2, 'OPENED', '[]', 90, '', 1, '2026-12-22 03:01:00')
+                """);
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var requests = List.of(101L, 102L).stream().map(knockId -> executor.submit(() -> {
+                start.await();
+                return service.returnKnock(USER_ID, knockId, List.of("UNWANTED_BRAND"), List.of(), null);
+            })).toList();
+            start.countDown();
+            for (var request : requests) {
+                assertEquals(Knock.Status.RETURNED, request.get(15, TimeUnit.SECONDS).status());
+            }
+        }
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM return_feedbacks", Integer.class));
+        assertEquals(1, ruleCount());
+    }
+
+    @Test
+    void rollsBackTheDecisionAndFeedbackWhenSavingARuleFails() {
+        jdbc.execute("""
+                CREATE TRIGGER reject_rule_insert BEFORE INSERT ON rules FOR EACH ROW
+                SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Test rule insert failure'
+                """);
+        try {
+            assertThrows(DataIntegrityViolationException.class,
+                    () -> service.returnKnock(USER_ID, KNOCK_ID, List.of("DESIGN_MISMATCH"), List.of(), null));
+            assertUnchanged("OPENED");
+            assertEquals(0, ruleCount());
+        } finally {
+            jdbc.execute("DROP TRIGGER reject_rule_insert");
+        }
+    }
+
+    @Test
     void rollsBackFeedbackWhenSavingTheKnockDecisionFails() {
         jdbc.execute("""
                 CREATE TRIGGER reject_knock_update BEFORE UPDATE ON knocks FOR EACH ROW
                 SIGNAL SQLSTATE '23000' SET MESSAGE_TEXT = 'Test knock update failure'
                 """);
         try {
-            assertThrows(DataIntegrityViolationException.class, () -> returnKnock(USER_ID));
+            assertThrows(DataIntegrityViolationException.class,
+                    () -> service.returnKnock(USER_ID, KNOCK_ID, List.of("DESIGN_MISMATCH"), List.of(), null));
             assertUnchanged("OPENED");
+            assertEquals(0, ruleCount());
         } finally {
             jdbc.execute("DROP TRIGGER reject_knock_update");
         }
@@ -259,5 +332,9 @@ class KnockReturnIntegrationTest {
 
     private int feedbackCount() {
         return jdbc.queryForObject("SELECT COUNT(*) FROM return_feedbacks WHERE knock_id = ?", Integer.class, KNOCK_ID);
+    }
+
+    private int ruleCount() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM rules", Integer.class);
     }
 }

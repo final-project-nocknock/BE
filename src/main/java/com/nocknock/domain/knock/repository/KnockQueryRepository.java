@@ -69,9 +69,14 @@ public class KnockQueryRepository {
         )).stream().findFirst();
     }
 
-    public Optional<Integer> findProductPrice(long productId) {
-        return jdbcTemplate.query("SELECT price FROM products WHERE id = :productId",
-                Map.of("productId", productId), (row, rowNumber) -> row.getInt("price")).stream().findFirst();
+    public Optional<ReturnProduct> findReturnProduct(long productId) {
+        return jdbcTemplate.query("SELECT price, advertiser_id FROM products WHERE id = :productId",
+                Map.of("productId", productId),
+                (row, rowNumber) -> new ReturnProduct(row.getInt("price"), row.getLong("advertiser_id")))
+                .stream().findFirst();
+    }
+
+    public record ReturnProduct(int price, long advertiserId) {
     }
 
     public record ProductDetails(String name, String advertiserName, int price, String imageUrl, String features) {
