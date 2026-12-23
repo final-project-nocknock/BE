@@ -49,7 +49,8 @@ class KnockReturnIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-12-22T03:15:30.123456Z");
 
     @Container
-    private static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4");
+    private static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
+            .withCommand("--skip-log-bin");
 
     @DynamicPropertySource
     static void configureDataSource(DynamicPropertyRegistry registry) {
