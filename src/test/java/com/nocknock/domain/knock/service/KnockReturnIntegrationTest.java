@@ -4,7 +4,17 @@ import com.nocknock.domain.knock.dto.response.KnockReturnResponse;
 import com.nocknock.domain.knock.dto.response.KnockReturnResponse.BudgetSuggestion;
 import com.nocknock.domain.knock.entity.Knock;
 import com.nocknock.domain.knock.exception.KnockErrorCode;
+import com.nocknock.domain.review.client.GeminiReviewClient;
+import com.nocknock.domain.review.dto.CriterionCheck;
+import com.nocknock.domain.review.dto.ReviewCriteriaSnapshot;
+import com.nocknock.domain.review.dto.ReviewCriterion;
+import com.nocknock.domain.review.entity.Review;
+import com.nocknock.domain.review.exception.InvalidReviewResponseException;
 import com.nocknock.domain.review.repository.ReviewInputRepository;
+import com.nocknock.domain.review.repository.ReviewRepository;
+import com.nocknock.domain.review.service.ProductReviewService;
+import com.nocknock.domain.review.service.ReviewCompletionService;
+import com.nocknock.domain.review.service.ReviewInputService;
 import com.nocknock.global.exception.CustomException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +47,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @Testcontainers
@@ -74,6 +89,21 @@ class KnockReturnIntegrationTest {
 
     @Autowired
     private ReviewInputRepository reviewInputRepository;
+
+    @Autowired
+    private ReviewRepository reviewRepository;
+
+    @Autowired
+    private ReviewInputService reviewInputService;
+
+    @Autowired
+    private ProductReviewService productReviewService;
+
+    @Autowired
+    private ReviewCompletionService reviewCompletionService;
+
+    @MockitoBean
+    private GeminiReviewClient geminiClient;
 
     @MockitoBean
     private Clock clock;
@@ -113,6 +143,41 @@ class KnockReturnIntegrationTest {
                                     fit_score, recommendation_reason, sort_order, opened_at)
                 VALUES (101, 11, 1, 7, 1, 'OPENED', '[]', 90, '', 1, '2026-12-22 03:01:00')
                 """);
+    }
+
+    @Test
+    void savesTheOriginalScoreAndDecisionsWhenPreferenceScoringFails() {
+        service.returnKnock(USER_ID, KNOCK_ID, List.of("OTHER"), List.of(), "Prefer short coats");
+        jdbc.update("""
+                INSERT INTO products (id, category_id, advertiser_id, name, price, summary, features, description)
+                VALUES (2, 1, 1, 'Cotton coat', 120000, '', '["Material: Cotton"]', ''),
+                       (3, 1, 1, 'Wool coat', 130000, '', '["Material: Wool"]', '')
+                """);
+        var criterion = new ReviewCriterion(31L, ReviewCriterion.Type.MUST_HAVE, "Cotton");
+        var snapshot = new ReviewCriteriaSnapshot(210_000, List.of(criterion));
+        var review = reviewRepository.save(new Review(1L, snapshot, LocalDateTime.ofInstant(NOW, ZoneOffset.UTC)));
+        when(geminiClient.assess(eq("Coat"), eq(List.of(criterion)), anyList(), any())).thenReturn(List.of(
+                new GeminiReviewClient.Assessment(2L, List.of(
+                        new CriterionCheck(31L, CriterionCheck.Result.PASS, "Material: Cotton")), 85, "Material: Cotton"),
+                new GeminiReviewClient.Assessment(3L, List.of(
+                        new CriterionCheck(31L, CriterionCheck.Result.FAIL, "Material: Wool")), 95, "Material: Wool")
+        ));
+        when(geminiClient.score(eq("Coat"), anyList(), anyList(), any()))
+                .thenThrow(new InvalidReviewResponseException("Invalid preference score"));
+        var input = reviewInputService.load(review.getId());
+        var result = productReviewService.review(input.needContent(), input.categoryId(), snapshot.budgetMax(),
+                snapshot.criteria(), input.products(), input.previouslyDeliveredProductIds(), input.preferences());
+        reviewCompletionService.complete(input, result);
+
+        verify(geminiClient, times(2)).score(eq("Coat"), anyList(), anyList(), any());
+        assertEquals("COMPLETED", jdbc.queryForObject("SELECT status FROM reviews WHERE id = ?", String.class, review.getId()));
+        assertEquals(1, jdbc.queryForObject("SELECT passed_count FROM reviews WHERE id = ?", Integer.class, review.getId()));
+        assertEquals(List.of(2L), jdbc.queryForList("SELECT product_id FROM knocks WHERE review_id = ?",
+                Long.class, review.getId()));
+        assertEquals(85, jdbc.queryForObject("SELECT fit_score FROM knocks WHERE review_id = ?", Integer.class, review.getId()));
+        assertEquals("Material: Cotton", jdbc.queryForObject("""
+                SELECT checks->>'$[1].evidence' FROM knocks WHERE review_id = ?
+                """, String.class, review.getId()));
     }
 
     @Test

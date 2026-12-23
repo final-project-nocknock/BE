@@ -7,16 +7,19 @@ import com.nocknock.domain.review.dto.ReviewCriterion;
 import com.nocknock.domain.review.dto.ReviewPreference;
 import com.nocknock.domain.review.exception.InvalidReviewResponseException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class ProductReviewService {
 
@@ -55,18 +58,40 @@ public class ProductReviewService {
             } catch (InvalidReviewResponseException e) {
                 batchResults = assessBatch(needContent, criteria, batch, startedAt);
             }
-            if (!preferences.isEmpty()) {
-                try {
-                    batchResults = applyPreferenceScores(needContent, batch, batchResults, preferences, startedAt);
-                } catch (InvalidReviewResponseException e) {
-                    batchResults = applyPreferenceScores(needContent, batch, batchResults, preferences, startedAt);
-                }
-            }
             results.addAll(batchResults);
         }
 
         remainingTime(startedAt);
+        if (!preferences.isEmpty()) {
+            applyOptionalPreferenceScores(needContent, candidates, results, preferences, startedAt);
+        }
         return new Result(filtered.applicantCount(), filtered.exclusions(), List.copyOf(results));
+    }
+
+    private void applyOptionalPreferenceScores(
+            String needContent, List<ReviewCandidate> candidates, List<ProductReviewResult> results,
+            List<ReviewPreference> preferences, long startedAt
+    ) {
+        for (int start = 0; start < candidates.size(); start += BATCH_SIZE) {
+            int end = Math.min(start + BATCH_SIZE, candidates.size());
+            var batch = candidates.subList(start, end);
+            var reviewed = results.subList(start, end);
+            try {
+                List<ProductReviewResult> rescored;
+                try {
+                    rescored = applyPreferenceScores(needContent, batch, reviewed, preferences, startedAt);
+                } catch (InvalidReviewResponseException e) {
+                    rescored = applyPreferenceScores(needContent, batch, reviewed, preferences, startedAt);
+                }
+                Collections.copy(reviewed, rescored);
+            } catch (InvalidReviewResponseException | IllegalStateException e) {
+                log.warn("상품 적합도 점수 보정에 실패해 기존 점수를 사용합니다. errorType={}",
+                        e.getClass().getSimpleName());
+                if (Thread.currentThread().isInterrupted() || System.nanoTime() - startedAt >= REVIEW_TIMEOUT.toNanos()) {
+                    return;
+                }
+            }
+        }
     }
 
     private List<ProductReviewResult> applyPreferenceScores(
