@@ -6,6 +6,7 @@ import com.nocknock.domain.knock.entity.Knock;
 import com.nocknock.domain.knock.exception.KnockErrorCode;
 import com.nocknock.domain.review.client.GeminiReviewClient;
 import com.nocknock.domain.review.dto.CriterionCheck;
+import com.nocknock.domain.review.dto.ReviewCandidate;
 import com.nocknock.domain.review.dto.ReviewCriteriaSnapshot;
 import com.nocknock.domain.review.dto.ReviewCriterion;
 import com.nocknock.domain.review.entity.Review;
@@ -143,6 +144,42 @@ class KnockReturnIntegrationTest {
                                     fit_score, recommendation_reason, sort_order, opened_at)
                 VALUES (101, 11, 1, 7, 1, 'OPENED', '[]', 90, '', 1, '2026-12-22 03:01:00')
                 """);
+    }
+
+    @Test
+    void savesTheOriginalRankingWhenOnlyTheSecondPreferenceBatchFails() {
+        service.returnKnock(USER_ID, KNOCK_ID, List.of("OTHER"), List.of(), "Prefer short coats");
+        for (int productId = 2; productId <= 22; productId++) {
+            jdbc.update("""
+                    INSERT INTO products (id, category_id, advertiser_id, name, price, summary, features, description)
+                    VALUES (?, 1, 1, 'Coat', 120000, '', '[]', '')
+                    """, productId);
+        }
+        var snapshot = new ReviewCriteriaSnapshot(210_000, List.of());
+        var review = reviewRepository.save(new Review(1L, snapshot, LocalDateTime.ofInstant(NOW, ZoneOffset.UTC)));
+        when(geminiClient.assess(eq("Coat"), eq(List.of()), anyList(), any())).thenAnswer(call ->
+                call.<List<ReviewCandidate>>getArgument(2).stream().map(product ->
+                        new GeminiReviewClient.Assessment(product.productId(), List.of(),
+                                product.productId() == 2L ? 90 : product.productId() == 22L ? 80 : 70, null))
+                        .toList());
+        when(geminiClient.score(eq("Coat"), anyList(), anyList(), any()))
+                .thenAnswer(call -> call.<List<ReviewCandidate>>getArgument(1).stream().map(product ->
+                        new GeminiReviewClient.Assessment(product.productId(), List.of(), 10, null)).toList())
+                .thenThrow(new InvalidReviewResponseException("Second batch has invalid scores"));
+
+        var input = reviewInputService.load(review.getId());
+        var result = productReviewService.review(input.needContent(), input.categoryId(), snapshot.budgetMax(),
+                snapshot.criteria(), input.products(), input.previouslyDeliveredProductIds(), input.preferences());
+        reviewCompletionService.complete(input, result);
+
+        verify(geminiClient, times(3)).score(eq("Coat"), anyList(), anyList(), any());
+        assertEquals("COMPLETED", jdbc.queryForObject("SELECT status FROM reviews WHERE id = ?", String.class, review.getId()));
+        assertEquals(List.of(2L, 22L, 3L), jdbc.queryForList("""
+                SELECT product_id FROM knocks WHERE review_id = ? ORDER BY sort_order
+                """, Long.class, review.getId()));
+        assertEquals(List.of(90, 80, 70), jdbc.queryForList("""
+                SELECT fit_score FROM knocks WHERE review_id = ? ORDER BY sort_order
+                """, Integer.class, review.getId()));
     }
 
     @Test

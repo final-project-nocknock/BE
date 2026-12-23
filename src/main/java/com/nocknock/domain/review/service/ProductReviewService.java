@@ -12,7 +12,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,16 +61,16 @@ public class ProductReviewService {
         }
 
         remainingTime(startedAt);
-        if (!preferences.isEmpty()) {
-            applyOptionalPreferenceScores(needContent, candidates, results, preferences, startedAt);
-        }
-        return new Result(filtered.applicantCount(), filtered.exclusions(), List.copyOf(results));
+        var finalResults = preferences.isEmpty() ? results
+                : applyOptionalPreferenceScores(needContent, candidates, results, preferences, startedAt);
+        return new Result(filtered.applicantCount(), filtered.exclusions(), List.copyOf(finalResults));
     }
 
-    private void applyOptionalPreferenceScores(
+    private List<ProductReviewResult> applyOptionalPreferenceScores(
             String needContent, List<ReviewCandidate> candidates, List<ProductReviewResult> results,
             List<ReviewPreference> preferences, long startedAt
     ) {
+        List<ProductReviewResult> rescoredResults = new ArrayList<>(results.size());
         for (int start = 0; start < candidates.size(); start += BATCH_SIZE) {
             int end = Math.min(start + BATCH_SIZE, candidates.size());
             var batch = candidates.subList(start, end);
@@ -83,15 +82,14 @@ public class ProductReviewService {
                 } catch (InvalidReviewResponseException e) {
                     rescored = applyPreferenceScores(needContent, batch, reviewed, preferences, startedAt);
                 }
-                Collections.copy(reviewed, rescored);
+                rescoredResults.addAll(rescored);
             } catch (InvalidReviewResponseException | IllegalStateException e) {
                 log.warn("상품 적합도 점수 보정에 실패해 기존 점수를 사용합니다. errorType={}",
                         e.getClass().getSimpleName());
-                if (Thread.currentThread().isInterrupted() || System.nanoTime() - startedAt >= REVIEW_TIMEOUT.toNanos()) {
-                    return;
-                }
+                return results;
             }
         }
+        return rescoredResults;
     }
 
     private List<ProductReviewResult> applyPreferenceScores(
