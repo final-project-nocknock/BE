@@ -1,0 +1,31 @@
+# 기본적으로 제외하고 이미지 빌드에 필요한 파일만 허용합니다.
+**
+
+!Dockerfile
+!.dockerignore
+!gradlew
+!build.gradle
+!settings.gradle
+!gradle/
+!gradle/**
+!src/
+!src/main/
+!src/main/**
+
+# 허용된 디렉터리 안에서도 비밀 파일은 제외합니다.
+**/.env
+**/.env.*
+**/*.env
+**/*.env.*
+**/runtime.env
+**/deploy.env
+**/application-local.yml
+**/application-local.yaml
+**/application-local.properties
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/id_rsa
+**/id_ed25519
