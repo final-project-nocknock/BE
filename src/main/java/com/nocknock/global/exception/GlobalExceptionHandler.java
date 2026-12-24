@@ -1,5 +1,6 @@
 package com.nocknock.global.exception;
 
+import com.nocknock.domain.need.exception.NeedConflictException;
 import com.nocknock.global.common.BaseResponse;
 import com.nocknock.global.exception.model.BaseErrorCode;
 import jakarta.validation.ConstraintViolationException;
@@ -12,37 +13,70 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import java.util.Map;
+
 @Slf4j
 @RestControllerAdvice
-public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+public class GlobalExceptionHandler
+        extends ResponseEntityExceptionHandler {
+
+    @ExceptionHandler(NeedConflictException.class)
+    public ResponseEntity<BaseResponse<Map<String, Long>>> handleNeedConflict(
+            NeedConflictException exception
+    ) {
+        var error = exception.getErrorCode();
+
+        return ResponseEntity.status(
+                error.getHttpStatus()
+        ).body(
+                new BaseResponse<>(
+                        false,
+                        error.getCode(),
+                        error.getMessage(),
+                        Map.of(
+                                "existingNeedId",
+                                exception.getExistingNeedId()
+                        )
+                )
+        );
+    }
 
     @ExceptionHandler(CustomException.class)
     public ResponseEntity<BaseResponse<Void>> handleCustomException(
-            CustomException e
+            CustomException exception
     ) {
-        return buildErrorResponse(e.getErrorCode());
+        return buildErrorResponse(
+                exception.getErrorCode()
+        );
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<BaseResponse<Void>> handleConstraintViolationException(
-            ConstraintViolationException e
+            ConstraintViolationException exception
     ) {
-        return buildErrorResponse(GlobalErrorCode.BAD_REQUEST);
+        return buildErrorResponse(
+                GlobalErrorCode.BAD_REQUEST
+        );
     }
 
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(
-            Exception ex,
+            Exception exception,
             Object body,
             HttpHeaders headers,
             HttpStatusCode statusCode,
             WebRequest request
     ) {
         if (statusCode.is5xxServerError()) {
-            log.error("[GlobalExceptionHandler] 서버 오류", ex);
+            log.error(
+                    "[GlobalExceptionHandler] 서버 오류",
+                    exception
+            );
         }
 
-        GlobalErrorCode errorCode = findErrorCode(statusCode);
+        GlobalErrorCode errorCode = findErrorCode(
+                statusCode
+        );
 
         BaseResponse<Void> response = BaseResponse.error(
                 errorCode != null
@@ -54,7 +88,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         );
 
         return super.handleExceptionInternal(
-                ex,
+                exception,
                 response,
                 headers,
                 statusCode,
@@ -64,15 +98,24 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<BaseResponse<Void>> handleUnexpectedException(
-            Exception e
+            Exception exception
     ) {
-        log.error("[GlobalExceptionHandler] 예상하지 못한 서버 오류", e);
-        return buildErrorResponse(GlobalErrorCode.INTERNAL_SERVER_ERROR);
+        log.error(
+                "[GlobalExceptionHandler] 예상하지 못한 서버 오류",
+                exception
+        );
+
+        return buildErrorResponse(
+                GlobalErrorCode.INTERNAL_SERVER_ERROR
+        );
     }
 
-    private GlobalErrorCode findErrorCode(HttpStatusCode statusCode) {
+    private GlobalErrorCode findErrorCode(
+            HttpStatusCode statusCode
+    ) {
         for (GlobalErrorCode errorCode : GlobalErrorCode.values()) {
-            if (errorCode.getHttpStatus().value() == statusCode.value()) {
+            if (errorCode.getHttpStatus().value()
+                    == statusCode.value()) {
                 return errorCode;
             }
         }
@@ -86,15 +129,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         HttpHeaders headers = new HttpHeaders();
 
         if (errorCode == GlobalErrorCode.UNAUTHORIZED) {
-            headers.set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            headers.set(
+                    HttpHeaders.WWW_AUTHENTICATE,
+                    "Bearer"
+            );
         }
 
         return ResponseEntity
                 .status(errorCode.getHttpStatus())
                 .headers(headers)
-                .body(BaseResponse.error(
-                        errorCode.getCode(),
-                        errorCode.getMessage()
-                ));
+                .body(
+                        BaseResponse.error(
+                                errorCode.getCode(),
+                                errorCode.getMessage()
+                        )
+                );
     }
 }
