@@ -3,9 +3,9 @@ package com.nocknock.domain.need.dto.response;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.Instant;
-import java.util.Map;
+import java.util.List;
 
-@Schema(description = "접수된 의뢰와 최초 심사")
+@Schema(description = "의뢰 및 최신 심사 정보")
 public record NeedResponse(
         long needId,
         long categoryId,
@@ -17,16 +17,25 @@ public record NeedResponse(
         LatestReview latestReview,
         int remainingKnockCount
 ) {
-    @Schema(description = "최초 심사 접수 정보. 아직 결정되지 않은 결과는 null")
+    @Schema(description = "최신 심사 정보")
     public record LatestReview(
             long reviewId,
             String status,
             Boolean hasPassedProducts,
             Integer knockCount,
             Long firstKnockId,
-            Map<String, Integer> rejectionCounts,
+            List<RejectionCount> rejectionCounts,
             Instant startedAt,
             Instant completedAt
+    ) {
+    }
+
+    @Schema(description = "심사 당시 기준에 따른 탈락 이유별 건수")
+    public record RejectionCount(
+            String reason,
+            Long criterionId,
+            String label,
+            int count
     ) {
     }
 }

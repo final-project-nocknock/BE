@@ -106,6 +106,10 @@ public class SecurityConfig {
                                         "/api/v1/needs"
                                 ),
                                 paths.matcher(
+                                        HttpMethod.PATCH,
+                                        "/api/v1/needs/{needId}"
+                                ),
+                                paths.matcher(
                                         HttpMethod.POST,
                                         "/api/v1/needs/{needId}/reviews"
                                 ),
