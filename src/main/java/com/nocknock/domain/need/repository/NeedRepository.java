@@ -6,7 +6,6 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Statement;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -59,8 +58,8 @@ public class NeedRepository {
             statement.setLong(1, userId);
             statement.setLong(2, categoryId);
             statement.setString(3, content);
-            statement.setTimestamp(4, Timestamp.valueOf(now));
-            statement.setTimestamp(5, Timestamp.valueOf(now));
+            statement.setObject(4, now);
+            statement.setObject(5, now);
 
             return statement;
         }, keyHolder);
