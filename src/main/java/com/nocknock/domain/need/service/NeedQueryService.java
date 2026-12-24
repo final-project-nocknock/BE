@@ -86,7 +86,7 @@ public class NeedQueryService {
                 : null;
 
         List<RejectionCount> rejectionCounts =
-                completed && !hasPassedProducts
+                completed
                         ? rejectionCounts(row)
                         : null;
 

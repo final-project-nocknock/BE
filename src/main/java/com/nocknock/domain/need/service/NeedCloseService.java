@@ -3,6 +3,9 @@ package com.nocknock.domain.need.service;
 import com.nocknock.domain.need.dto.response.NeedCloseResponse;
 import com.nocknock.domain.need.exception.NeedErrorCode;
 import com.nocknock.domain.need.repository.NeedCloseRepository;
+import com.nocknock.domain.review.entity.Review;
+import com.nocknock.domain.review.exception.ReviewErrorCode;
+import com.nocknock.domain.review.repository.ReviewRepository;
 import com.nocknock.global.exception.CustomException;
 import com.nocknock.global.exception.GlobalErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -12,12 +15,14 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 
 @Service
 @RequiredArgsConstructor
 public class NeedCloseService {
 
     private final NeedCloseRepository needCloseRepository;
+    private final ReviewRepository reviewRepository;
     private final Clock clock;
 
     @Transactional
@@ -35,12 +40,19 @@ public class NeedCloseService {
                         new CustomException(NeedErrorCode.NEED_NOT_FOUND)
                 );
 
+        LocalDateTime now = LocalDateTime.ofInstant(
+                clock.instant().truncatedTo(ChronoUnit.MICROS),
+                ZoneOffset.UTC
+        );
+
         if ("CLOSED".equals(need.status())) {
             if (need.closedAt() == null) {
                 throw new IllegalStateException(
                         "종료된 의뢰의 종료 시각이 없습니다."
                 );
             }
+
+            failProcessingReviews(needId, now);
 
             return new NeedCloseResponse(
                     needId,
@@ -56,14 +68,13 @@ public class NeedCloseService {
             );
         }
 
-        LocalDateTime now =
-                LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
-
         needCloseRepository.updateNeedClosed(
                 userId,
                 needId,
                 now
         );
+
+        failProcessingReviews(needId, now);
 
         int expiredCount =
                 needCloseRepository.updateUndecidedKnocksExpired(
@@ -78,5 +89,13 @@ public class NeedCloseService {
                 now.toInstant(ZoneOffset.UTC),
                 expiredCount
         );
+    }
+
+    private void failProcessingReviews(long needId, LocalDateTime now) {
+        reviewRepository.findAllByNeedIdAndStatus(needId, Review.Status.PROCESSING)
+                .forEach(review -> review.fail(
+                        ReviewErrorCode.NEED_CLOSED.getMessage(),
+                        now
+                ));
     }
 }
