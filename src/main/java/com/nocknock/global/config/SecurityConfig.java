@@ -63,6 +63,14 @@ public class SecurityConfig {
                 )
         );
 
+        matchers.add(
+                paths.matcher(HttpMethod.GET, "/api/v1/health/live")
+        );
+
+        matchers.add(
+                paths.matcher(HttpMethod.GET, "/api/v1/health/ready")
+        );
+
         if (environment.acceptsProfiles(
                 Profiles.of("dev")
         )) {
