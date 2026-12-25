@@ -1,6 +1,7 @@
 package com.nocknock.global.health;
 
 import com.nocknock.global.exception.CustomException;
+import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,7 +17,11 @@ import java.sql.SQLTimeoutException;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -191,6 +196,97 @@ class HealthServiceTest {
                 statement,
                 resultSet
         );
+    }
+
+    @Test
+    void restoresOriginalNetworkTimeoutBeforeReturningConnection()
+            throws SQLException {
+        stubDatabaseQuery();
+        when(connection.getNetworkTimeout()).thenReturn(5_000);
+        when(statement.executeQuery()).thenReturn(resultSet);
+
+        healthService.getReadiness();
+
+        var order = inOrder(connection, statement, resultSet);
+        order.verify(connection).getNetworkTimeout();
+        order.verify(connection).setNetworkTimeout(any(), eq(2_000));
+        order.verify(connection).prepareStatement(anyString());
+        order.verify(statement).setQueryTimeout(1);
+        order.verify(statement).executeQuery();
+        order.verify(resultSet).next();
+        order.verify(resultSet).close();
+        order.verify(statement).close();
+        order.verify(connection).setNetworkTimeout(any(), eq(5_000));
+        order.verify(connection).close();
+    }
+
+    @Test
+    void keepsAShorterExistingNetworkTimeout() throws SQLException {
+        stubDatabaseQuery();
+        when(connection.getNetworkTimeout()).thenReturn(500);
+        when(statement.executeQuery()).thenReturn(resultSet);
+
+        healthService.getReadiness();
+
+        verify(connection, org.mockito.Mockito.times(2))
+                .setNetworkTimeout(any(), eq(500));
+    }
+
+    @Test
+    void abortsConnectionWhenNetworkTimeoutCannotBeSet()
+            throws SQLException {
+        when(dataSource.getConnection()).thenReturn(connection);
+        doThrow(new SQLException("cannot set timeout"))
+                .when(connection).setNetworkTimeout(any(), eq(2_000));
+
+        assertSame(
+                HealthErrorCode.NOT_READY,
+                assertThrows(
+                        CustomException.class,
+                        healthService::getReadiness
+                ).getErrorCode()
+        );
+
+        verify(connection).abort(any());
+        verify(connection).close();
+        verifyNoInteractions(statement, resultSet);
+    }
+
+    @Test
+    void evictsHikariConnectionWhenTimeoutRestorationFails()
+            throws SQLException {
+        var hikari = mock(HikariDataSource.class);
+        when(hikari.getConnection()).thenReturn(connection);
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        when(statement.executeQuery()).thenReturn(resultSet);
+
+        doThrow(new SQLException("cannot restore timeout"))
+                .when(connection).setNetworkTimeout(any(), eq(0));
+
+        var service = new HealthService(hikari, reviewExecutor);
+
+        assertSame(
+                HealthErrorCode.NOT_READY,
+                assertThrows(
+                        CustomException.class,
+                        service::getReadiness
+                ).getErrorCode()
+        );
+
+        verify(hikari).evictConnection(connection);
+        verify(connection).close();
+    }
+
+    @Test
+    void abortsConnectionWhenQueryFails() throws SQLException {
+        stubDatabaseQuery();
+        when(statement.executeQuery())
+                .thenThrow(new SQLException("query failed"));
+
+        assertThrows(CustomException.class, healthService::getReadiness);
+
+        verify(connection).abort(any());
+        verify(connection).close();
     }
 
     private void stubDatabaseQuery() throws SQLException {
