@@ -21,7 +21,9 @@ class ComposeCorsTests(unittest.TestCase):
             "MYSQL_PASSWORD": "test-only-password",
             "MYSQL_ROOT_PASSWORD": "test-only-root-password",
             "API_DOMAIN": "api.example.test",
+            "GEMINI_API_KEY": "test-only-not-a-real-key",
         }
+
         if origin is not None:
             environment["CORS_ALLOWED_ORIGINS"] = origin
         with tempfile.TemporaryDirectory(prefix="nock-compose-test-") as folder:
