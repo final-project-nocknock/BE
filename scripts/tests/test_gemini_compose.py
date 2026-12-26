@@ -98,11 +98,44 @@ class GeminiComposeTests(unittest.TestCase):
 
         configuration = json.loads(result.stdout)
         healthcheck = configuration["services"]["app"]["healthcheck"]
-        command = " ".join(healthcheck["test"])
+        self.assertEqual(healthcheck["test"][0], "CMD-SHELL")
+        # config 출력은 Compose 재사용을 위해 달러를 $$로 이스케이프한다.
+        # 컨테이너 셸에 전달되는 형태로 복원한다.
+        command = healthcheck["test"][1].replace("$$", "$")
 
         self.assertIn("/api/v1/health/ready", command)
-        self.assertIn('"200"', command)
         self.assertNotIn("/api/v1/users/me", command)
+
+        # Docker가 실행할 셸 명령을 그대로 실행하되 curl만 가짜로 바꾼다.
+        # 비교 연산자가 !=로 바뀌거나 test가 제거되는 회귀를 검출한다.
+        with tempfile.TemporaryDirectory(prefix="nock-healthcheck-test-") as folder:
+            fake_curl = Path(folder) / "curl"
+            fake_curl.write_text(
+                '#!/bin/sh\n'
+                'printf "%s" "$TEST_HTTP_STATUS"\n'
+                'exit "$TEST_CURL_EXIT"\n'
+            )
+            fake_curl.chmod(0o700)
+
+            for http_status, curl_exit, healthy in (
+                ("200", "0", True),
+                ("401", "0", False),
+                ("503", "0", False),
+                ("000", "7", False),
+            ):
+                with self.subTest(status=http_status, curl_exit=curl_exit):
+                    check = subprocess.run(
+                        ["/bin/sh", "-c", command],
+                        env={
+                            "PATH": folder + os.pathsep + os.defpath,
+                            "TEST_HTTP_STATUS": http_status,
+                            "TEST_CURL_EXIT": curl_exit,
+                        },
+                        text=True,
+                        capture_output=True,
+                        timeout=10,
+                    )
+                    self.assertEqual(check.returncode == 0, healthy)
 
 
 if __name__ == "__main__":
