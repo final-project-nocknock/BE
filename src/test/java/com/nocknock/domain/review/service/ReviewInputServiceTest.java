@@ -51,13 +51,14 @@ class ReviewInputServiceTest {
         var overBudget = new ReviewCandidate(2L, 7L, 219_000);
         var eligible = new ReviewCandidate(3L, 7L, 198_000, "하프문 후드 다운",
                 List.of("세탁 방법: 찬물 손세탁"), "");
+        var blocked = new ReviewCandidate(4L, 7L, 190_000, "차단 광고주 상품", List.of(), "", true);
         when(reviewRepository.findById(10L)).thenReturn(Optional.of(
                 new Review(20L, snapshot, LocalDateTime.of(2026, 12, 19, 12, 0))
         ));
         when(inputRepository.findNeed(20L)).thenReturn(Optional.of(
                 new ReviewInputRepository.NeedInput(5L, 7L, content, "OPEN")
         ));
-        when(inputRepository.findProducts(7L)).thenReturn(List.of(delivered, overBudget, eligible));
+        when(inputRepository.findProducts(7L, 5L)).thenReturn(List.of(delivered, overBudget, eligible, blocked));
         when(knockRepository.findDeliveredProductIds(5L)).thenReturn(Set.of(1L));
         when(geminiClient.assess(eq(content), eq(List.of(criterion)), eq(List.of(eligible)), any()))
                 .thenReturn(List.of(new GeminiReviewClient.Assessment(3L, List.of(
@@ -71,7 +72,9 @@ class ReviewInputServiceTest {
         assertEquals(20L, input.needId());
         assertEquals(5L, input.userId());
         assertEquals(snapshot, input.criteriaSnapshot());
-        assertEquals(3, result.applicantCount());
+        assertEquals(4, result.applicantCount());
+        assertEquals(new ReviewCandidateFilter.Exclusion(4L, ReviewCandidateFilter.ExclusionReason.BLOCKED_ADVERTISER),
+                result.exclusions().getLast());
         assertEquals(3L, result.products().getFirst().productId());
         verify(geminiClient).assess(eq(content), eq(List.of(criterion)), eq(List.of(eligible)), any());
     }
@@ -84,7 +87,7 @@ class ReviewInputServiceTest {
         when(inputRepository.findNeed(20L)).thenReturn(Optional.of(
                 new ReviewInputRepository.NeedInput(5L, 8L, "독서등을 찾아요.", "OPEN")
         ));
-        when(inputRepository.findProducts(8L)).thenReturn(List.of());
+        when(inputRepository.findProducts(8L, 5L)).thenReturn(List.of());
         when(knockRepository.findDeliveredProductIds(5L)).thenReturn(Set.of());
 
         var result = review(inputService.load(10L));
@@ -106,7 +109,7 @@ class ReviewInputServiceTest {
         var exception = assertThrows(CustomException.class, () -> inputService.load(10L));
 
         assertEquals(ReviewErrorCode.NEED_CLOSED, exception.getErrorCode());
-        verify(inputRepository, never()).findProducts(8L);
+        verify(inputRepository, never()).findProducts(8L, 5L);
         verifyNoInteractions(knockRepository);
     }
 

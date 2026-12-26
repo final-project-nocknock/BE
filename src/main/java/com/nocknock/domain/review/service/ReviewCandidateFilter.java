@@ -28,6 +28,8 @@ public class ReviewCandidateFilter {
             applicantCount++;
             if (previouslyDeliveredProductIds.contains(product.productId())) {
                 exclusions.add(new Exclusion(product.productId(), ExclusionReason.ALREADY_DELIVERED));
+            } else if (product.blockedAdvertiser()) {
+                exclusions.add(new Exclusion(product.productId(), ExclusionReason.BLOCKED_ADVERTISER));
             } else if (product.price() > budgetMax) {
                 exclusions.add(new Exclusion(product.productId(), ExclusionReason.OVER_BUDGET));
             } else {
@@ -46,6 +48,7 @@ public class ReviewCandidateFilter {
 
     public enum ExclusionReason {
         ALREADY_DELIVERED,
+        BLOCKED_ADVERTISER,
         OVER_BUDGET
     }
 }

@@ -29,32 +29,51 @@ public class SecurityConfig {
 
     @Bean
     public PasswordEncoder passwordEncoder() {
-        return Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8();
+        return Pbkdf2PasswordEncoder
+                .defaultsForSpringSecurity_v5_8();
     }
 
     @Bean
     public SecurityResponseWriter securityResponseWriter(
             ObjectMapper objectMapper
     ) {
-        return new SecurityResponseWriter(objectMapper);
+        return new SecurityResponseWriter(
+                objectMapper
+        );
     }
 
-    private RequestMatcher createPublicEndpoints(Environment environment) {
+    private RequestMatcher createPublicEndpoints(
+            Environment environment
+    ) {
         var paths = PathPatternRequestMatcher.withDefaults();
 
         List<RequestMatcher> matchers = new ArrayList<>();
 
-        matchers.add(paths.matcher(
-                HttpMethod.POST,
-                "/api/v1/auth/signup"
-        ));
+        matchers.add(
+                paths.matcher(
+                        HttpMethod.POST,
+                        "/api/v1/auth/signup"
+                )
+        );
 
-        matchers.add(paths.matcher(
-                HttpMethod.POST,
-                "/api/v1/auth/login"
-        ));
+        matchers.add(
+                paths.matcher(
+                        HttpMethod.POST,
+                        "/api/v1/auth/login"
+                )
+        );
 
-        if (environment.acceptsProfiles(Profiles.of("dev"))) {
+        matchers.add(
+                paths.matcher(HttpMethod.GET, "/api/v1/health/live")
+        );
+
+        matchers.add(
+                paths.matcher(HttpMethod.GET, "/api/v1/health/ready")
+        );
+
+        if (environment.acceptsProfiles(
+                Profiles.of("dev")
+        )) {
             matchers.add(paths.matcher("/swagger-ui.html"));
             matchers.add(paths.matcher("/swagger-ui/**"));
             matchers.add(paths.matcher("/v3/api-docs"));
@@ -72,7 +91,9 @@ public class SecurityConfig {
             AuthTokenService authTokenService,
             SecurityResponseWriter responseWriter
     ) throws Exception {
-        RequestMatcher publicEndpoints = createPublicEndpoints(environment);
+        RequestMatcher publicEndpoints =
+                createPublicEndpoints(environment);
+
         var paths = PathPatternRequestMatcher.withDefaults();
 
         http
@@ -86,11 +107,27 @@ public class SecurityConfig {
                         .ignoringRequestMatchers(
                                 paths.matcher(
                                         HttpMethod.POST,
+                                        "/api/v1/needs/classify"
+                                ),
+                                paths.matcher(
+                                        HttpMethod.POST,
+                                        "/api/v1/needs"
+                                ),
+                                paths.matcher(
+                                        HttpMethod.PATCH,
+                                        "/api/v1/needs/{needId}"
+                                ),
+                                paths.matcher(
+                                        HttpMethod.POST,
                                         "/api/v1/needs/{needId}/reviews"
                                 ),
                                 paths.matcher(
                                         HttpMethod.POST,
                                         "/api/v1/knocks/{knockId}/admit"
+                                ),
+                                paths.matcher(
+                                        HttpMethod.POST,
+                                        "/api/v1/knocks/{knockId}/return"
                                 ),
                                 paths.matcher(
                                         HttpMethod.PATCH,
@@ -102,22 +139,30 @@ public class SecurityConfig {
                                 )
                         ))
                 .sessionManagement(session -> session
-                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                        .sessionCreationPolicy(
+                                SessionCreationPolicy.STATELESS
+                        ))
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers(publicEndpoints).permitAll()
-                        .anyRequest().authenticated()
+                        .requestMatchers(publicEndpoints)
+                        .permitAll()
+                        .anyRequest()
+                        .authenticated()
                 )
                 .exceptionHandling(exception -> exception
-                        .authenticationEntryPoint((request, response, error) ->
-                                responseWriter.writeErrorResponse(
-                                        response,
-                                        GlobalErrorCode.UNAUTHORIZED
-                                ))
-                        .accessDeniedHandler((request, response, error) ->
-                                responseWriter.writeErrorResponse(
-                                        response,
-                                        GlobalErrorCode.FORBIDDEN
-                                )))
+                        .authenticationEntryPoint(
+                                (request, response, error) ->
+                                        responseWriter.writeErrorResponse(
+                                                response,
+                                                GlobalErrorCode.UNAUTHORIZED
+                                        )
+                        )
+                        .accessDeniedHandler(
+                                (request, response, error) ->
+                                        responseWriter.writeErrorResponse(
+                                                response,
+                                                GlobalErrorCode.FORBIDDEN
+                                        )
+                        ))
                 .addFilterBefore(
                         new BearerAuthenticationFilter(
                                 authTokenService,

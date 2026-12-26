@@ -9,6 +9,11 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum CriteriaErrorCode implements BaseErrorCode {
 
+    REQUIRED_FOR_NEED(
+            "CRITERIA409",
+            "먼저 출입 조건을 설정해 주세요.",
+            HttpStatus.CONFLICT
+    ),
     INVALID_CRITERIA(
             "CRITERIA400",
             "출입 조건을 확인해 주세요.",

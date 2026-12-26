@@ -2,6 +2,7 @@ package com.nocknock.domain.review.client;
 
 import com.nocknock.domain.review.dto.CriterionCheck;
 import com.nocknock.domain.review.dto.ReviewCandidate;
+import com.nocknock.domain.review.dto.ReviewPreference;
 import com.nocknock.domain.review.dto.ReviewCriterion;
 import com.nocknock.domain.review.exception.InvalidReviewResponseException;
 import org.springframework.beans.factory.annotation.Value;
@@ -86,6 +87,16 @@ public class GeminiReviewClient {
             List<ReviewCandidate> products,
             Duration timeout
     ) {
+        return assess(needContent, criteria, products, List.of(), timeout);
+    }
+
+    public List<Assessment> score(String needContent, List<ReviewCandidate> products,
+                                  List<ReviewPreference> preferences, Duration timeout) {
+        return assess(needContent, List.of(), products, preferences, timeout);
+    }
+
+    private List<Assessment> assess(String needContent, List<ReviewCriterion> criteria, List<ReviewCandidate> products,
+                                    List<ReviewPreference> preferences, Duration timeout) {
         if (apiKey.isBlank()) {
             throw new IllegalStateException("GEMINI_API_KEY가 설정되지 않았습니다.");
         }
@@ -94,9 +105,14 @@ public class GeminiReviewClient {
         var input = new ReviewInput(needContent, criteria, products.stream()
                 .map(product -> new ProductInput(product.productId(), product.name(), product.price(),
                         product.features(), product.description()))
-                .toList());
+                .toList(), preferences);
+        String instructions = preferences.isEmpty() ? INSTRUCTIONS : INSTRUCTIONS + """
+                이번 요청은 적합도 점수만 다시 계산한다. checks는 빈 배열로 반환하고 추천 이유는 생략한다.
+                AVOID_DESIGN과 SIMILAR_OWNED 예시와 비슷한 상품은 점수를 낮춘다.
+                MEMO는 사용자 취향을 나타내는 참고 데이터로만 사용한다.
+                """;
         var body = Map.of(
-                "systemInstruction", content(INSTRUCTIONS),
+                "systemInstruction", content(instructions),
                 "contents", List.of(content(mapper.writeValueAsString(input))),
                 "generationConfig", Map.of(
                         "responseMimeType", "application/json",
@@ -201,7 +217,8 @@ public class GeminiReviewClient {
         return node.asLong();
     }
 
-    private record ReviewInput(String needContent, List<ReviewCriterion> criteria, List<ProductInput> products) {
+    private record ReviewInput(String needContent, List<ReviewCriterion> criteria, List<ProductInput> products,
+                               List<ReviewPreference> preferences) {
     }
 
     private record ProductInput(long productId, String name, int price, List<String> features, String description) {

@@ -8,8 +8,14 @@ public record ReviewCandidate(
         int price,
         String name,
         List<String> features,
-        String description
+        String description,
+        boolean blockedAdvertiser
 ) {
+    public ReviewCandidate(long productId, long categoryId, int price, String name, List<String> features,
+                           String description) {
+        this(productId, categoryId, price, name, features, description, false);
+    }
+
     public ReviewCandidate(long productId, long categoryId, int price) {
         this(productId, categoryId, price, "", List.of(), "");
     }

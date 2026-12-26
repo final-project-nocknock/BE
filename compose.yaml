@@ -56,6 +56,7 @@ services:
       DB_USERNAME: ${MYSQL_USER:?MYSQL_USER is required}
       DB_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS is required}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?GEMINI_API_KEY is required}
       TZ: UTC
 
     ports:
@@ -64,9 +65,9 @@ services:
     healthcheck:
       test: >-
         test "$$(curl -s -o /dev/null -w '%{http_code}'
-        --max-time 3 http://127.0.0.1:8080/api/v1/users/me)" = "401"
+        --max-time 5 http://127.0.0.1:8080/api/v1/health/ready)" = "200"
       interval: 10s
-      timeout: 5s
+      timeout: 6s
       retries: 12
       start_period: 60s
 

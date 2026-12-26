@@ -4,8 +4,10 @@ import com.nocknock.domain.review.client.GeminiReviewClient;
 import com.nocknock.domain.review.dto.ProductReviewResult;
 import com.nocknock.domain.review.dto.ReviewCandidate;
 import com.nocknock.domain.review.dto.ReviewCriterion;
+import com.nocknock.domain.review.dto.ReviewPreference;
 import com.nocknock.domain.review.exception.InvalidReviewResponseException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -16,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class ProductReviewService {
 
@@ -34,6 +37,13 @@ public class ProductReviewService {
             List<ReviewCandidate> products,
             Set<Long> previouslyDeliveredProductIds
     ) {
+        return review(needContent, categoryId, budgetMax, criteria, products, previouslyDeliveredProductIds, List.of());
+    }
+
+    public Result review(
+            String needContent, long categoryId, int budgetMax, List<ReviewCriterion> criteria,
+            List<ReviewCandidate> products, Set<Long> previouslyDeliveredProductIds, List<ReviewPreference> preferences
+    ) {
         long startedAt = System.nanoTime();
         var filtered = candidateFilter.filter(products, categoryId, budgetMax, previouslyDeliveredProductIds);
         List<ReviewCandidate> candidates = filtered.candidates();
@@ -51,7 +61,52 @@ public class ProductReviewService {
         }
 
         remainingTime(startedAt);
-        return new Result(filtered.applicantCount(), filtered.exclusions(), List.copyOf(results));
+        var finalResults = preferences.isEmpty() ? results
+                : applyOptionalPreferenceScores(needContent, candidates, results, preferences, startedAt);
+        return new Result(filtered.applicantCount(), filtered.exclusions(), List.copyOf(finalResults));
+    }
+
+    private List<ProductReviewResult> applyOptionalPreferenceScores(
+            String needContent, List<ReviewCandidate> candidates, List<ProductReviewResult> results,
+            List<ReviewPreference> preferences, long startedAt
+    ) {
+        List<ProductReviewResult> rescoredResults = new ArrayList<>(results.size());
+        for (int start = 0; start < candidates.size(); start += BATCH_SIZE) {
+            int end = Math.min(start + BATCH_SIZE, candidates.size());
+            var batch = candidates.subList(start, end);
+            var reviewed = results.subList(start, end);
+            try {
+                List<ProductReviewResult> rescored;
+                try {
+                    rescored = applyPreferenceScores(needContent, batch, reviewed, preferences, startedAt);
+                } catch (InvalidReviewResponseException e) {
+                    rescored = applyPreferenceScores(needContent, batch, reviewed, preferences, startedAt);
+                }
+                rescoredResults.addAll(rescored);
+            } catch (InvalidReviewResponseException | IllegalStateException e) {
+                log.warn("상품 적합도 점수 보정에 실패해 기존 점수를 사용합니다. errorType={}",
+                        e.getClass().getSimpleName());
+                return results;
+            }
+        }
+        return rescoredResults;
+    }
+
+    private List<ProductReviewResult> applyPreferenceScores(
+            String needContent, List<ReviewCandidate> batch, List<ProductReviewResult> reviewed,
+            List<ReviewPreference> preferences, long startedAt
+    ) {
+        Map<Long, Integer> scores = new HashMap<>();
+        for (var score : geminiClient.score(needContent, batch, preferences, remainingTime(startedAt))) {
+            if (scores.putIfAbsent(score.productId(), score.fitScore()) != null) {
+                throw new InvalidReviewResponseException("Duplicate product score");
+            }
+        }
+        if (scores.size() != batch.size() || reviewed.stream().anyMatch(result -> !scores.containsKey(result.productId()))) {
+            throw new InvalidReviewResponseException("Product scores do not match the review batch");
+        }
+        return reviewed.stream().map(result -> new ProductReviewResult(result.productId(), result.checks(),
+                scores.get(result.productId()), result.reason(), result.passed())).toList();
     }
 
     private List<ProductReviewResult> assessBatch(

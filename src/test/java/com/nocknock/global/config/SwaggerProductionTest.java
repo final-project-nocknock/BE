@@ -5,6 +5,7 @@ import com.nocknock.domain.auth.service.AuthTokenService;
 import com.nocknock.domain.knock.service.KnockAdmitService;
 import com.nocknock.domain.knock.service.KnockDetailService;
 import com.nocknock.domain.knock.service.KnockQueryService;
+import com.nocknock.domain.knock.service.KnockReturnService;
 import com.nocknock.domain.user.service.UserService;
 import com.nocknock.domain.category.service.CategoryService;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,9 @@ class SwaggerProductionTest {
 
     @MockitoBean
     private KnockAdmitService knockAdmitService;
+
+    @MockitoBean
+    private KnockReturnService knockReturnService;
 
     @MockitoBean
     private CategoryService categoryService;

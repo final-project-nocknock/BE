@@ -67,7 +67,7 @@ class ReviewExecutionServiceTest {
         var result = new ProductReviewService.Result(0, List.of(), List.of());
         when(inputService.load(REVIEW_ID)).thenReturn(input);
         when(reviewService.review(input.needContent(), input.categoryId(), snapshot.budgetMax(),
-                snapshot.criteria(), input.products(), input.previouslyDeliveredProductIds())).thenReturn(result);
+                snapshot.criteria(), input.products(), input.previouslyDeliveredProductIds(), input.preferences())).thenReturn(result);
 
         transaction.executeWithoutResult(status -> {
             publishReview();

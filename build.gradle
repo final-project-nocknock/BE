@@ -48,7 +48,8 @@ tasks.named('processTestResources') {
         include '01_erdcloud_import.sql',
                 '02_mysql_constraints.sql',
                 '03_auth_tokens.sql',
-                '04_categories_seed.sql'
+                '04_categories_seed.sql',
+                '05_products_advertisers_seed.sql'
         into 'db'
     }
 }

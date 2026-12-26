@@ -9,11 +9,14 @@ import com.nocknock.domain.knock.dto.response.KnockDetailResponse.ProductDetail;
 import com.nocknock.domain.knock.dto.response.KnockListResponse;
 import com.nocknock.domain.knock.dto.response.KnockListResponse.KnockSummary;
 import com.nocknock.domain.knock.dto.response.KnockListResponse.ProductSummary;
+import com.nocknock.domain.knock.dto.response.KnockReturnResponse;
+import com.nocknock.domain.knock.dto.response.KnockReturnResponse.BudgetSuggestion;
 import com.nocknock.domain.knock.entity.Knock;
 import com.nocknock.domain.knock.exception.KnockErrorCode;
 import com.nocknock.domain.knock.service.KnockAdmitService;
 import com.nocknock.domain.knock.service.KnockDetailService;
 import com.nocknock.domain.knock.service.KnockQueryService;
+import com.nocknock.domain.knock.service.KnockReturnService;
 import com.nocknock.global.config.CorsConfig;
 import com.nocknock.global.config.SecurityConfig;
 import com.nocknock.global.exception.CustomException;
@@ -29,6 +32,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -57,6 +61,7 @@ class KnockControllerTest {
     private static final String PATH = "/api/v1/knocks";
     private static final String TOKEN = "A".repeat(43);
     private static final long USER_ID = 7L;
+    private static final String SKIP_FEEDBACK = "{\"reasons\": []}";
 
     @Autowired
     private MockMvc mockMvc;
@@ -72,6 +77,9 @@ class KnockControllerTest {
 
     @MockitoBean
     private KnockAdmitService knockAdmitService;
+
+    @MockitoBean
+    private KnockReturnService knockReturnService;
 
     @Test
     void returnsRequestedReviewForTheAuthenticatedUser() throws Exception {
@@ -222,6 +230,119 @@ class KnockControllerTest {
                 .andExpect(jsonPath("$.message").value("서버 내부 오류가 발생했습니다."));
     }
 
+    @Test
+    void returnsTheAuthenticatedUsersKnockWithABudgetSuggestionAndNextKnockId() throws Exception {
+        var reasons = List.of("PRICE_TOO_HIGH", "DESIGN_MISMATCH");
+        when(knockReturnService.returnKnock(USER_ID, 1L, reasons, List.of(), null))
+                .thenReturn(new KnockReturnResponse(1L, 2L, 3L, Knock.Status.RETURNED,
+                        new BudgetSuggestion("숏패딩", 198000, 190000), 4L));
+
+        var request = authenticatedReturn("1", """
+                {"reasons": ["PRICE_TOO_HIGH", "DESIGN_MISMATCH"], "memo": null}
+                """).param("userId", "99");
+        assertSuccess(mockMvc.perform(request))
+                .andExpect(jsonPath("$.data.knockId").value(1))
+                .andExpect(jsonPath("$.data.needId").value(2))
+                .andExpect(jsonPath("$.data.categoryId").value(3))
+                .andExpect(jsonPath("$.data.status").value("RETURNED"))
+                .andExpect(jsonPath("$.data.budgetSuggestion.categoryName").value("숏패딩"))
+                .andExpect(jsonPath("$.data.budgetSuggestion.productPrice").value(198000))
+                .andExpect(jsonPath("$.data.budgetSuggestion.suggestedBudget").value(190000))
+                .andExpect(jsonPath("$.data.nextKnockId").value(4));
+        verify(knockReturnService).returnKnock(USER_ID, 1L, reasons, List.of(), null);
+    }
+
+    @Test
+    void acceptsSkippingFeedbackAndReturnsNullResponseFields() throws Exception {
+        when(knockReturnService.returnKnock(USER_ID, 1L, List.of(), List.of(), null))
+                .thenReturn(new KnockReturnResponse(1L, 2L, 3L, Knock.Status.RETURNED, null, null));
+
+        assertSuccess(mockMvc.perform(authenticatedReturn("1", SKIP_FEEDBACK)))
+                .andExpect(jsonPath("$.data.budgetSuggestion").value(nullValue()))
+                .andExpect(jsonPath("$.data.nextKnockId").value(nullValue()));
+        verify(knockReturnService).returnKnock(USER_ID, 1L, List.of(), List.of(), null);
+    }
+
+    @Test
+    void acceptsAnOtherReasonWithAMemoOfFiftyCharacters() throws Exception {
+        String memo = "🙂".repeat(50);
+        when(knockReturnService.returnKnock(USER_ID, 1L, List.of("OTHER"), List.of(), memo))
+                .thenReturn(new KnockReturnResponse(1L, 2L, 3L, Knock.Status.RETURNED, null, null));
+
+        assertSuccess(mockMvc.perform(authenticatedReturn("1", """
+                {"reasons": ["OTHER"], "memo": "%s"}
+                """.formatted(memo))));
+        verify(knockReturnService).returnKnock(USER_ID, 1L, List.of("OTHER"), List.of(), memo);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-1", "0", "abc", "9223372036854775808"})
+    void rejectsInvalidReturnIds(String knockId) throws Exception {
+        assertError(mockMvc.perform(authenticatedReturn(knockId, SKIP_FEEDBACK)), 400, "COMMON400");
+        verifyNoInteractions(knockReturnService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{", "{}", "{\"reasons\": null}", "{\"reasons\": \"OTHER\"}",
+            "{\"reasons\": [123]}", "{\"reasons\": [\"OTHER\"], \"memo\": true}"})
+    void rejectsInvalidReturnRequestFormats(String body) throws Exception {
+        assertError(mockMvc.perform(authenticatedReturn("1", body)), 400, "COMMON400");
+        verifyNoInteractions(knockReturnService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"reasons\": [\"UNKNOWN\"]}", "{\"reasons\": [null]}",
+            "{\"reasons\": [\"PRICE_TOO_HIGH\", \"PRICE_TOO_HIGH\"]}", "{\"reasons\": [\"OTHER\"]}",
+            "{\"reasons\": [\"OTHER\"], \"memo\": \" \"}", "{\"reasons\": [], \"memo\": \"memo\"}"})
+    void rejectsInvalidFeedback(String body) throws Exception {
+        assertError(mockMvc.perform(authenticatedReturn("1", body)), 400, "FEEDBACK400")
+                .andExpect(jsonPath("$.message").value("돌려보내기 이유가 올바르지 않습니다."));
+        verifyNoInteractions(knockReturnService);
+    }
+
+    @Test
+    void rejectsAnOtherMemoLongerThanFiftyCharacters() throws Exception {
+        var request = authenticatedReturn("1", """
+                {"reasons": ["OTHER"], "memo": "%s"}
+                """.formatted("가".repeat(51)));
+        assertError(mockMvc.perform(request), 400, "FEEDBACK400");
+        verifyNoInteractions(knockReturnService);
+    }
+
+    @Test
+    void rejectsReturningWithoutAValidBearerToken() throws Exception {
+        String path = PATH + "/1/return";
+        assertError(mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(SKIP_FEEDBACK)),
+                401, "COMMON401").andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"));
+        when(authTokenService.getUserIdByToken(TOKEN)).thenThrow(new CustomException(GlobalErrorCode.UNAUTHORIZED));
+        assertError(mockMvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content(SKIP_FEEDBACK)), 401, "COMMON401");
+        verifyNoInteractions(knockReturnService);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "KNOCK_NOT_FOUND, 404, KNOCK404, 해당 지원서를 찾을 수 없습니다.",
+            "KNOCK_CONFLICT, 409, KNOCK409, 현재 상태에서는 지원서를 처리할 수 없습니다."
+    })
+    void returnsTheDocumentedReturnErrors(KnockErrorCode error, int httpStatus, String code, String message)
+            throws Exception {
+        when(knockReturnService.returnKnock(USER_ID, 1L, List.of(), List.of(), null))
+                .thenThrow(new CustomException(error));
+
+        assertError(mockMvc.perform(authenticatedReturn("1", SKIP_FEEDBACK)), httpStatus, code)
+                .andExpect(jsonPath("$.message").value(message));
+    }
+
+    @Test
+    void returnsTheCommonErrorForUnexpectedReturnFailures() throws Exception {
+        when(knockReturnService.returnKnock(USER_ID, 1L, List.of(), List.of(), null))
+                .thenThrow(new DataAccessResourceFailureException("테스트용 내부 DB 오류"));
+
+        assertError(mockMvc.perform(authenticatedReturn("1", SKIP_FEEDBACK)), 500, "COMMON500")
+                .andExpect(jsonPath("$.message").value("서버 내부 오류가 발생했습니다."));
+    }
+
     private MockHttpServletRequestBuilder authenticatedGet(String path) {
         when(authTokenService.getUserIdByToken(TOKEN)).thenReturn(USER_ID);
         return get(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN);
@@ -230,6 +351,12 @@ class KnockControllerTest {
     private MockHttpServletRequestBuilder authenticatedAdmit(String knockId) {
         when(authTokenService.getUserIdByToken(TOKEN)).thenReturn(USER_ID);
         return post(PATH + "/{knockId}/admit", knockId).header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN);
+    }
+
+    private MockHttpServletRequestBuilder authenticatedReturn(String knockId, String body) {
+        when(authTokenService.getUserIdByToken(TOKEN)).thenReturn(USER_ID);
+        return post(PATH + "/{knockId}/return", knockId).header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     private ResultActions assertSuccess(ResultActions result) throws Exception {

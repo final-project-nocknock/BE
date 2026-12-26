@@ -106,10 +106,18 @@ public class Knock extends BaseTimeEntity {
     }
 
     public void admit(LocalDateTime decidedAt) {
+        decide(Status.ADMITTED, decidedAt);
+    }
+
+    public void returnToSender(LocalDateTime decidedAt) {
+        decide(Status.RETURNED, decidedAt);
+    }
+
+    private void decide(Status decision, LocalDateTime decidedAt) {
         if (status != Status.OPENED) {
             throw new CustomException(KnockErrorCode.KNOCK_CONFLICT);
         }
-        this.status = Status.ADMITTED;
+        this.status = decision;
         this.decidedAt = decidedAt;
     }
 }
